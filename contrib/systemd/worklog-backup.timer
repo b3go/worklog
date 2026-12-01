@@ -1,0 +1,10 @@
+[Unit]
+Description=Worklog backup daily
+
+[Timer]
+OnCalendar=daily
+# Run at the next start of the user manager when the time was missed.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

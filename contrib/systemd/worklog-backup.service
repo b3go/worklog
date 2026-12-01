@@ -1,0 +1,9 @@
+[Unit]
+Description=Worklog backup: git bundle and .state/ into WORKLOG_BACKUP_DIR
+
+[Service]
+Type=oneshot
+# WORKLOG_BACKUP_DIR=<existing folder> goes in this file. A missing file is
+# fine; backup then fails closed with a message.
+EnvironmentFile=-%h/.config/worklog/backup.env
+ExecStart=%h/.local/bin/worklog backup

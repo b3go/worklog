@@ -1,0 +1,11 @@
+[Unit]
+Description=Worklog digest on weekday mornings
+
+[Timer]
+OnCalendar=Mon..Fri 09:00
+# Run at the next start of the user manager when 09:00 was missed.
+Persistent=true
+RandomizedDelaySec=5min
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,10 @@
+[Unit]
+Description=Worklog digest: the full check, tracker lookups included
+
+[Service]
+Type=oneshot
+# Tokens the trackers' auth reads from the environment (e.g. AZDO_PAT=<token>)
+# go in this file (chmod 600). A missing file is fine; the digest then records
+# the failed login instead of the tracker findings.
+EnvironmentFile=-%h/.config/worklog/digest.env
+ExecStart=%h/.local/bin/worklog digest
