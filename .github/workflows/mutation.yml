@@ -1,0 +1,49 @@
+name: Mutation
+
+on:
+  schedule:
+    - cron: "17 3 * * 1" # Mondays 03:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mutmut:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: "0.13.7"
+          python-version: "3.14"
+          activate-environment: true
+          cache-dependency-glob: requirements-dev.txt
+      - run: uv pip install -r requirements-dev.txt
+      - run: ulimit -c 0 && mutmut run
+      - run: mutmut export-cicd-stats
+      # Score = (killed + timeout) / all mutants; "no tests", survivors,
+      # suspicious and skipped mutants all count against it.
+      - name: Check the mutation score is at least 97.5 %
+        run: |
+          python - mutants/mutmut-cicd-stats.json <<'EOF'
+          import json, os, sys
+          with open(sys.argv[1]) as f:
+              s = json.load(f)
+          score = (s["killed"] + s["timeout"]) / s["total"] if s["total"] else 0.0
+          line = f"Mutation score {score:.2%} (bar 97.5 %): {s}"
+          print(line)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+              f.write(line + "\n")
+          sys.exit(score < 0.975)
+          EOF
+      - name: List surviving mutants
+        if: failure()
+        run: mutmut results
