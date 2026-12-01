@@ -66,7 +66,7 @@ def test_the_pre_commit_hook_runs_the_guard_from_path_through_sh():
 def test_starter_config_sets_the_data_dir_under_home_as_a_tilde_path_and_parses():
     text = starter_config(HOME / "notes" / "worklog", HOME)
     assert text.splitlines()[:2] == [
-        '# worklog configuration; README "Configuration" lists every key.',
+        "# worklog configuration; docs/configuration.md lists every key.",
         'data_dir = "~/notes/worklog"',
     ]
     config = parse_config(tomllib.loads(text), Path("/c.toml"), HOME)
@@ -79,7 +79,7 @@ def test_starter_config_keeps_a_data_dir_outside_home_absolute():
 
 def test_starter_config_is_exactly_the_documented_template():
     assert starter_config(HOME / "wörk", HOME) == (
-        '# worklog configuration; README "Configuration" lists every key.\n'
+        "# worklog configuration; docs/configuration.md lists every key.\n"
         'data_dir = "~/wörk"\n'
         "\n"
         "# Where sessions count (default: the home folder). Every folder directly\n"

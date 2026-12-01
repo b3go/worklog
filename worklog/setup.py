@@ -64,7 +64,7 @@ def starter_config(data_dir: Path, home: Path) -> str:
     """The config ``init`` writes when there is none: the data directory set,
     everything else a commented example."""
     return (
-        '# worklog configuration; README "Configuration" lists every key.\n'
+        "# worklog configuration; docs/configuration.md lists every key.\n"
         f"data_dir = {_toml_path(data_dir, home)}\n"
         "\n"
         "# Where sessions count (default: the home folder). Every folder directly\n"

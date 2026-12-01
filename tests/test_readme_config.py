@@ -1,4 +1,4 @@
-"""The configuration examples in README.md parse and mean what they say."""
+"""The examples in README.md and docs/ parse and mean what they say."""
 
 import json
 import re
@@ -10,23 +10,26 @@ from worklog.setup import CLAUDE_HOOKS, missing_claude_hooks
 from worklog.transcripts import find_ids
 
 HOME = Path("/home/u")
-README = (Path(__file__).resolve().parent.parent / "README.md").read_text(encoding="utf-8")
+ROOT = Path(__file__).resolve().parent.parent
+README = (ROOT / "README.md").read_text(encoding="utf-8")
+HOOKS = (ROOT / "docs" / "hooks.md").read_text(encoding="utf-8")
+CONFIGURATION = (ROOT / "docs" / "configuration.md").read_text(encoding="utf-8")
 
 
 def _parse(text):
     return parse_config(tomllib.loads(text), Path("/cfg/config.toml"), HOME)
 
 
-def _section(title: str) -> str:
-    return README.split(f"\n## {title}\n", 1)[1].split("\n## ", 1)[0]
+def _section(document: str, title: str) -> str:
+    return document.split(f"\n## {title}\n", 1)[1].split("\n## ", 1)[0]
 
 
-def _blocks(title: str, language: str) -> list[str]:
-    return re.findall(rf"```{language}\n(.*?)```", _section(title), re.DOTALL)
+def _blocks(document: str, title: str, language: str) -> list[str]:
+    return re.findall(rf"```{language}\n(.*?)```", _section(document, title), re.DOTALL)
 
 
 def test_the_quick_start_config_is_a_github_setup_with_holds():
-    config = _parse(_blocks("Quick start", "toml")[0])
+    config = _parse(_blocks(README, "Quick start", "toml")[0])
     assert (config.data_dir, config.roots, config.default_tracker, config.hold) == (
         HOME / "worklog",
         (HOME / "code",),
@@ -35,14 +38,14 @@ def test_the_quick_start_config_is_a_github_setup_with_holds():
     )
 
 
-def test_the_quick_start_hooks_are_what_doctor_looks_for():
-    block = re.sub(r"^ {3}", "", _blocks("Quick start", "json")[0], flags=re.MULTILINE)
+def test_the_documented_hooks_are_what_doctor_looks_for():
+    block = _blocks(HOOKS, "Wiring the hooks", "json")[0]
     assert missing_claude_hooks(block) == []
     assert set(json.loads(block)["hooks"]) == set(CLAUDE_HOOKS)
 
 
 def test_the_readme_example_for_an_azure_devops_services_user_is_valid():
-    config = _parse(_blocks("Configuration", "toml")[0])
+    config = _parse(_blocks(CONFIGURATION, "Config file", "toml")[0])
     assert (config.trackers[config.default_tracker].auth, config.hold, config.data_dir) == (
         EnvAuth("AZDO_PAT"),
         True,
@@ -51,7 +54,7 @@ def test_the_readme_example_for_an_azure_devops_services_user_is_valid():
 
 
 def test_the_readme_example_for_a_github_developer_logs_in_like_gh():
-    config = _parse(_blocks("Configuration", "toml")[1])
+    config = _parse(_blocks(CONFIGURATION, "Config file", "toml")[1])
     assert (config.default_tracker, config.trackers["gh"].auth, config.groups) == (
         "gh",
         GITHUB_AUTH,
@@ -60,7 +63,7 @@ def test_the_readme_example_for_a_github_developer_logs_in_like_gh():
 
 
 def test_the_readme_example_for_an_on_prem_server_uses_a_layout_file_and_a_factory():
-    config = _parse(_blocks("Configuration", "toml")[2])
+    config = _parse(_blocks(CONFIGURATION, "Config file", "toml")[2])
     tracker = config.trackers["ado"]
     assert (
         config.layout_file,
@@ -76,7 +79,7 @@ def test_the_readme_example_for_an_on_prem_server_uses_a_layout_file_and_a_facto
 
 
 def test_the_on_prem_example_detects_what_the_teams_scripts_print():
-    detect = _parse(_blocks("Configuration", "toml")[2]).detect
+    detect = _parse(_blocks(CONFIGURATION, "Config file", "toml")[2]).detect
     pr_out = (
         "created: PR #19062 feat/x -> main\nhttps://devops.example.com/c/p/_git/r/pullrequest/19062"
     )

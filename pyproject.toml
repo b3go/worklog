@@ -38,7 +38,16 @@ worklog = "worklog.cli:run"
 packages = ["worklog"]
 
 [tool.hatch.build.targets.sdist]
-include = ["worklog", "tests", "contrib", "README.md", "LICENSE", "requirements-dev.txt"]
+include = [
+  "worklog",
+  "tests",
+  "contrib",
+  "docs",
+  "README.md",
+  "CONTRIBUTING.md",
+  "LICENSE",
+  "requirements-dev.txt",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -63,4 +72,4 @@ max-complexity = 10
 
 [tool.mutmut]
 source_paths = ["worklog/"]
-also_copy = ["tests/", "pyproject.toml", "README.md"]
+also_copy = ["tests/", "pyproject.toml", "README.md", "docs/"]
