@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import os
 from collections.abc import Callable
+from functools import partial
 from typing import TYPE_CHECKING, TextIO
 
 from .inventory import find_repos, project_groups, render_repos, render_sessions, repo_state
@@ -39,13 +40,18 @@ def cmd_inventory(env: Env, args: argparse.Namespace, out: TextIO) -> int:
 
 
 def cmd_relocate(env: Env, args: argparse.Namespace, out: TextIO) -> int:
+    if not env.proc_dir.is_dir():
+        raise RuntimeError(
+            f"relocate finds running processes through {env.proc_dir}, which is missing:"
+            " it runs on Linux only"
+        )
     layout = env.layout()
     git = env.git()
     probe = DiskProbe(git)
     plan = build_plan(layout, args.group, env.claude_dir, probe, include_archive=args.archive)
     for action in plan:
         print(describe(action), file=out)
-    live = live_sessions(env.claude_dir / "sessions", pid_alive)
+    live = live_sessions(env.claude_dir / "sessions", partial(pid_alive, env.proc_dir))
     live += process_cwds(env.proc_dir, {os.getpid(), os.getppid()})
     errors = check_plan(plan, probe, live)
     if errors:

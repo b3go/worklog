@@ -814,9 +814,9 @@ def test_bridge_session_id_skips_a_file_holding_a_json_list(tmp_path):
     assert bridge_session_id(tmp_path, "s") == "rc"
 
 
-def test_pid_alive_is_true_for_this_process_and_false_for_an_unused_pid():
-    unused = 4194305  # above the kernel's pid_max ceiling
-    assert (pid_alive(os.getpid()), pid_alive(unused)) == (True, False)
+def test_pid_alive_is_true_only_for_a_pid_the_process_table_lists(tmp_path):
+    (tmp_path / "42").mkdir()
+    assert (pid_alive(tmp_path, 42), pid_alive(tmp_path, 43)) == (True, False)
 
 
 def test_move_dir_that_already_happened_is_a_no_op(tmp_path):
