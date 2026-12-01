@@ -9,14 +9,15 @@ conventions for changing worklog itself. User documentation starts at the
 ```sh
 uv venv .venv && uv pip install -p .venv -r requirements-dev.txt
 .venv/bin/ruff check . && .venv/bin/ruff format --check .
-.venv/bin/pytest --cov=worklog --cov-branch      # 100 % line and branch
+.venv/bin/pytest --cov=worklog --cov-branch      # fails below 100 % line and branch
 rm -rf mutants && ulimit -c 0 && .venv/bin/mutmut run   # score ≥ 97.5 %
 ```
 
 Delete `mutants/` before every mutmut run after a test change: mutmut keeps
 a stale test-to-function map there and silently ignores new tests. The
-`--help` snapshots in `tests/test_cli.py` follow Python 3.14's argparse
-layout; refresh them when the Python version changes.
+`--help` snapshots in `tests/test_cli.py` follow the argparse layout of
+Python 3.13 and later; on 3.12 the test compares their words only. Refresh
+them when a newer Python changes the layout.
 
 Logic lives in `worklog/*.py` as pure functions that take their I/O as
 parameters; `worklog/system.py` is the only module that touches the disk or
@@ -27,6 +28,31 @@ import time.
 To try a change against real data without touching the installed tool, run
 the checkout's code with `uv run --with-editable . worklog ...` or install
 it from the checkout: `uv tool install --force --from . worklog`.
+
+## CI
+
+GitHub Actions runs the same checks; each job's commands match the ones
+above, with the tools from `requirements-dev.txt` installed by uv 0.13.7.
+
+| Workflow | When | Job | What |
+|---|---|---|---|
+| `ci.yml` | push to `main`, pull requests, manual | `lint` | `ruff check` and `ruff format --check` |
+| | | `test (<os>, <python>)` | pytest at 100 % line and branch coverage on Ubuntu, macOS and Windows × Python 3.12 and 3.14 |
+| | pull requests only | `commits` | `.github/scripts/check-commits.sh`: every commit header is a Conventional Commit of at most 100 characters |
+| `mutation.yml` | Mondays 03:17 UTC, manual | `mutmut` | the mutmut run above; fails below 97.5 % |
+
+The mutation score is (killed + timeout) / all mutants, from
+`mutmut export-cicd-stats`; survivors, "no tests", suspicious and skipped
+mutants count against it. To check commits before pushing:
+
+```sh
+.github/scripts/check-commits.sh origin/main HEAD
+```
+
+Dependabot opens one grouped pull request a week per ecosystem: `pip`
+(`requirements-dev.txt`, `pyproject.toml`) as `build(deps): ...` and
+`github-actions` as `ci(deps): ...`, only for releases at least 14 days
+old. Actions are pinned to a commit SHA with the version in a comment.
 
 ## Commit guard
 
