@@ -12,6 +12,7 @@ import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
+from .defaults import DEFAULT_BRANCHES
 from .drift import BranchFacts, snapshot_boundary, split_entry
 from .errors import GitError, WorklogError
 from .paths import collapse_path, remap_path
@@ -141,7 +142,6 @@ class DiskProbe:
         return {p.name: p.read_bytes() for p in memory_dir.iterdir() if p.is_file()}
 
 
-DEFAULT_BRANCHES = ("main", "master")
 DRIFT_LOG_LIMIT = 1000
 
 

@@ -62,7 +62,7 @@ def _item_line(item: Item, today: dt.date, catalog: Catalog) -> str:
     work = refs_text(work_values(item.meta), WORK, catalog, links=False)
     mine = waits_on_me(item)
     status = "waiting on you" if mine else item.status
-    parts = [f"- {item.group_dir}/{item.slug} [{status}] {item.meta['title']}"]
+    parts = [f"- {item.ref} [{status}] {item.meta['title']}"]
     if work:
         parts.append(f"Work {work}")
     if item.status == "waiting":
@@ -221,7 +221,7 @@ def session_title(event: dict, items: list[Item]) -> str:
     attached = [i for i in items if sid in i.session_ids()]
     if len(attached) != 1:
         return ""
-    return f"{attached[0].group_dir}/{attached[0].slug}"
+    return attached[0].ref
 
 
 def hook_output(context: str, title: str = "") -> dict:
@@ -284,7 +284,7 @@ def stop_action(
     candidates += [i for i in proven if i not in candidates]
     reason = STOP_REMINDER.format(sid=record.session_id, cli=CLI)
     if candidates:
-        names = ", ".join(f"{i.group_dir}/{i.slug}" for i in candidates)
+        names = ", ".join(i.ref for i in candidates)
         reason += STOP_CANDIDATES.format(names=names)
     return None, reason
 

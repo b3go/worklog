@@ -5,11 +5,10 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
-from .defaults import CLI, DEFAULT_DATA_DIR
+from .defaults import CLI, DEFAULT_DATA_DIR, ITEMS_DIR
 from .errors import WorklogError
 
 DATA_ENV = "WORKLOG_DATA"
-ITEMS_DIR = "items"
 
 
 class DataDirError(WorklogError):

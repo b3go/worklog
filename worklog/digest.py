@@ -10,7 +10,7 @@ from collections import Counter
 from collections.abc import Iterable
 from dataclasses import asdict, dataclass
 
-from .defaults import NO_TRACKER
+from .defaults import CLI, NO_TRACKER
 from .items import Item, flag, waits_on_me
 from .refs import parse_value
 
@@ -95,7 +95,7 @@ def render_digest(now: dt.datetime, findings: list[Finding], names: list[str]) -
         f"{GENERATED}{now.strftime(TIME_FORMAT)}",
         f"{FINDINGS}{counts_text(findings)}",
         "",
-        "Written by `worklog digest`; `worklog check` gives the live state.",
+        f"Written by `{CLI} digest`; `{CLI} check` gives the live state.",
     ]
     for name, texts in group_findings(findings, names).items():
         lines += ["", f"## {name}", "", *(f"- {t}" for t in texts)]
@@ -146,7 +146,7 @@ def _summary(digest: Digest) -> str:
 def _relevant(items: list[Item], sid: str) -> list[str]:
     attached = [i for i in items if sid in i.session_ids()]
     mine = [i for i in items if waits_on_me(i) and i not in attached]
-    return [f"{i.group_dir}/{i.slug}" for i in attached + mine]
+    return [i.ref for i in attached + mine]
 
 
 def digest_hint(text: str, today: dt.date, items: list[Item], sid: str, cli: str) -> str:
@@ -176,7 +176,7 @@ def hint_for(digest: Digest | None, today: dt.date, items: list[Item], sid: str,
 def structure_findings(findings: list[Finding], items: list[Item]) -> list[Finding]:
     """``findings`` with the item, its status and the session each one is
     about filled in from its text and ``items``; the PR stays as found."""
-    status = {f"{i.group_dir}/{i.slug}": i.status for i in items}
+    status = {i.ref: i.status for i in items}
     result = []
     for finding in findings:
         name, _ = _split(finding.text, list(status))
@@ -255,7 +255,7 @@ def refreshed_digest(
     if parsed is None:
         return None
     generated, findings = parsed
-    by_name = {f"{i.group_dir}/{i.slug}": i for i in items}
+    by_name = {i.ref: i for i in items}
     kept = [f for f in findings if still_applies(f, by_name, today, set(gone), default)]
     sections: dict[str, list[str]] = {}
     for finding in kept:

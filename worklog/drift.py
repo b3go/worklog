@@ -12,6 +12,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+from .defaults import CLI
 from .items import Item
 from .ledger import LedgerRecord
 
@@ -19,7 +20,7 @@ DRIFT_FRESH = "fresh"
 DRIFT_DRIFT = "drift"
 HOLD_TEMPLATE = (
     "Worklog: {ref}: {what} since the snapshot ({date}); "
-    "rewrite State & next steps and `worklog commit {ref}`."
+    f"rewrite State & next steps and `{CLI} commit {{ref}}`."
 )
 
 
@@ -94,7 +95,7 @@ def finding_text(ref: str, drift: Drift) -> str:
     parts = [f"{_commits(len(f.stamps))} on {f.repo}@{f.branch}{_suffix(f)}" for f in drift.entries]
     return (
         f"{ref}: snapshot stale, {', '.join(parts)} since {drift.since.isoformat()}; "
-        "rewrite State & next steps and `worklog commit`"
+        f"rewrite State & next steps and `{CLI} commit`"
     )
 
 
