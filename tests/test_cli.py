@@ -21,6 +21,7 @@ from conftest import (
     item_text,
     jsonl,
     layout_data,
+    set_home,
     tree,
     write_item,
 )
@@ -35,6 +36,9 @@ from worklog.trackers.base import TrackerError
 
 GIT = shutil.which("git")
 NEEDS_GIT = pytest.mark.skipif(GIT is None, reason="git required")
+# relocate runs on Linux only (docs/configuration.md): it finds running
+# processes through /proc and remaps moved folders at "/" boundaries.
+RELOCATE = pytest.mark.skipif(os.name == "nt", reason="relocate is Linux only")
 
 
 def help_layout(text):
@@ -69,7 +73,7 @@ def write_config(env, monkeypatch, extra=""):
     """A config file for ``cli.run``: the env's layout file and an ``ado`` tracker."""
     path = env.home / "config.toml"
     path.write_text(
-        f'[layout]\nfile = "{env.worklog_dir / "layout.yaml"}"\n'
+        f'[layout]\nfile = "{(env.worklog_dir / "layout.yaml").as_posix()}"\n'
         '[trackers.ado]\ntype = "azure-devops"\nurl = "https://ado.example.com/c"\n'
         'auth = {method = "env", var = "NO_SUCH_TOKEN"}\n' + extra
     )
@@ -122,7 +126,7 @@ def test_index_writes_index_md_and_reports_it(env):
     write_item(env.items_dir, "kube")
     code, out = run(env, "index")
     assert (code, out) == (0, f"wrote {env.worklog_dir / 'INDEX.md'}\n")
-    assert (env.worklog_dir / "INDEX.md").read_text() == INDEX_ONE_ITEM
+    assert (env.worklog_dir / "INDEX.md").read_text(encoding="utf-8") == INDEX_ONE_ITEM
 
 
 def test_index_is_silent_and_leaves_the_file_when_it_is_current(env):
@@ -139,7 +143,7 @@ def test_index_rewrites_a_stale_file(env):
     write_item(env.items_dir, "kube")
     (env.worklog_dir / "INDEX.md").write_text("old\n")
     assert run(env, "index")[0] == 0
-    assert (env.worklog_dir / "INDEX.md").read_text() == INDEX_ONE_ITEM
+    assert (env.worklog_dir / "INDEX.md").read_text(encoding="utf-8") == INDEX_ONE_ITEM
 
 
 def test_index_writes_through_the_injected_atomic_writer(env):
@@ -164,7 +168,7 @@ def test_index_skips_a_broken_item_and_lists_it_under_broken_items(env):
     bad.write_text("no frontmatter\n")
     code, out = run(env, "index")
     assert (code, out) == (0, f"wrote {env.worklog_dir / 'INDEX.md'}\n")
-    assert (env.worklog_dir / "INDEX.md").read_text() == (
+    assert (env.worklog_dir / "INDEX.md").read_text(encoding="utf-8") == (
         INDEX_ONE_ITEM + f"\n## Broken items\n\n- gitops/bad: {bad}: must start with a '---' line\n"
     )
 
@@ -185,11 +189,11 @@ def test_index_with_an_invalid_layout_exits_2(env):
 
 
 def _meta(path):
-    return parse_item(path.read_text(), path).meta
+    return parse_item(path.read_text(encoding="utf-8"), path).meta
 
 
 def _tsv(env):
-    return (env.worklog_dir / "sessions.tsv").read_text()
+    return (env.worklog_dir / "sessions.tsv").read_text(encoding="utf-8")
 
 
 def _link(sid, ref="gitops/kube", date="2026-11-24"):
@@ -199,11 +203,11 @@ def _link(sid, ref="gitops/kube", date="2026-11-24"):
 def test_attach_appends_a_line_to_sessions_tsv_and_leaves_the_item_alone(env):
     write_layout(env)
     path = write_item(env.items_dir, "kube", updated="2026-11-01")
-    before = path.read_text()
+    before = path.read_text(encoding="utf-8")
     (env.worklog_dir / "sessions.tsv").write_text(_link("s0", "gitops/other"))
     code, out = run(env, "attach", "kube", "--session", "s1", "--no-commit")
     assert (code, out) == (0, "attached s1 to gitops/kube\n")
-    assert path.read_text() == before
+    assert path.read_text(encoding="utf-8") == before
     assert _tsv(env) == _link("s0", "gitops/other") + _link("s1")
 
 
@@ -235,8 +239,8 @@ def test_attach_writes_plain_dates_without_yaml_anchors(env):
     write_layout(env)
     path = write_item(env.items_dir, "kube", updated="2026-11-01")
     run(env, "attach", "kube", "--session", "s1", "--no-commit")
-    assert "&id" not in path.read_text()
-    assert "*id" not in path.read_text()
+    assert "&id" not in path.read_text(encoding="utf-8")
+    assert "*id" not in path.read_text(encoding="utf-8")
 
 
 def test_attach_never_rewrites_a_file(env):
@@ -430,11 +434,11 @@ def test_inventory_writes_sessions_and_repos_tables(env):
     code, out = run(env, "inventory")
     target = env.worklog_dir / "inventory"
     assert (code, out) == (0, f"1 sessions, 1 checkouts -> {target}\n")
-    assert (target / "sessions.md").read_text().splitlines()[-1] == (
+    assert (target / "sessions.md").read_text(encoding="utf-8").splitlines()[-1] == (
         "| 2026-11-24 09:15 | gitops | `sid-1` | Greeting | 1 | main |  |  | hello world |"
     )
-    assert (target / "repos.md").read_text().splitlines()[-1] == (
-        "| gitops/app |  | main | 1 |  | "
+    assert (target / "repos.md").read_text(encoding="utf-8").splitlines()[-1] == (
+        f"| {Path('gitops', 'app')} |  | main | 1 |  | "
         + _commit_date(root / "gitops" / "app")
         + " | https://h.example/x.git |"
     )
@@ -455,7 +459,10 @@ def test_inventory_with_nothing_to_report_writes_header_only_tables(env):
     code, out = run(env, "inventory")
     target = env.worklog_dir / "inventory"
     assert (code, out) == (0, f"0 sessions, 0 checkouts -> {target}\n")
-    assert [len(p.read_text().splitlines()) for p in sorted(target.iterdir())] == [6, 7]
+    assert [len(p.read_text(encoding="utf-8").splitlines()) for p in sorted(target.iterdir())] == [
+        6,
+        7,
+    ]
 
 
 def test_inventory_reads_invalid_utf8_transcripts_without_failing(env):
@@ -497,6 +504,7 @@ def populate_relocation(env):
     return root
 
 
+@RELOCATE
 def test_relocate_dry_run_lists_the_plan_and_changes_nothing(env):
     root = populate_relocation(env)
     before = tree(env.home)
@@ -514,6 +522,7 @@ def test_relocate_dry_run_lists_the_plan_and_changes_nothing(env):
     assert tree(env.home) == before
 
 
+@RELOCATE
 def test_relocate_apply_moves_everything_and_reports_each_step(env):
     root = populate_relocation(env)
     code, out = run(env, "relocate", "--group", "g", "--apply")
@@ -555,7 +564,7 @@ def test_relocate_apply_moves_everything_and_reports_each_step(env):
         "src/old": None,
         "worklog": None,
         "worklog/items": None,
-        "worklog/layout.yaml": (env.worklog_dir / "layout.yaml").read_text(),
+        "worklog/layout.yaml": (env.worklog_dir / "layout.yaml").read_text(encoding="utf-8"),
     }
 
 
@@ -684,7 +693,9 @@ def test_close_files_the_item_under_done_and_prints_the_checklist(env):
     )
     assert not path.exists()
     moved = env.items_dir / "_done" / "gitops" / "kube.md"
-    assert moved.read_text() == item_text(status="done", updated=TODAY.isoformat(), body=CLOSE_BODY)
+    assert moved.read_text(encoding="utf-8") == item_text(
+        status="done", updated=TODAY.isoformat(), body=CLOSE_BODY
+    )
 
 
 def test_close_moves_the_folder_along_and_lists_branches_to_clean_up(env):
@@ -812,7 +823,9 @@ def test_index_counts_closed_items_as_done(env):
     write_layout(env)
     write_item(env.items_dir / "_done", "old", status="done")
     run(env, "index")
-    assert "## gitops\n\nNo open items.\n\nDone: 1\n" in (env.worklog_dir / "INDEX.md").read_text()
+    assert "## gitops\n\nNo open items.\n\nDone: 1\n" in (env.worklog_dir / "INDEX.md").read_text(
+        encoding="utf-8"
+    )
 
 
 # ----------------------------------------------------------- rewrite-paths
@@ -820,7 +833,7 @@ def test_index_counts_closed_items_as_done(env):
 
 def populate_notes(env):
     move_layout(env)
-    root = env.home / "src"
+    root = (env.home / "src").as_posix()  # notes spell paths with "/" on every OS
     memory = env.claude_dir / "projects" / "-p" / "memory"
     memory.mkdir(parents=True)
     note = memory / "note.md"
@@ -846,9 +859,11 @@ def test_rewrite_paths_apply_rewrites_absolute_and_tilde_paths_in_notes_and_item
     root, note, untouched, item = populate_notes(env)
     code, out = run(env, "rewrite-paths", "--apply")
     assert (code, out) == (0, f"  2 {note}\n  1 {item}\nrewrote 3 paths\n")
-    assert note.read_text() == f"see {root}/g/r1/x and ~/src/g/r1 and {root}/old/r10\n"
-    assert untouched.read_text() == "nothing here\n"
-    assert item.read_text() == item_text(body=f"repo at {root}/g/r1.\n")
+    assert (
+        note.read_text(encoding="utf-8") == f"see {root}/g/r1/x and ~/src/g/r1 and {root}/old/r10\n"
+    )
+    assert untouched.read_text(encoding="utf-8") == "nothing here\n"
+    assert item.read_text(encoding="utf-8") == item_text(body=f"repo at {root}/g/r1.\n")
 
 
 def test_rewrite_paths_also_rewrites_closed_items(env):
@@ -857,7 +872,7 @@ def test_rewrite_paths_also_rewrites_closed_items(env):
     code, out = run(env, "rewrite-paths", "--apply")
     assert code == 0
     assert f"  1 {done}\n" in out
-    assert done.read_text() == item_text(status="done", body=f"at {root}/g/r1.\n")
+    assert done.read_text(encoding="utf-8") == item_text(status="done", body=f"at {root}/g/r1.\n")
 
 
 def test_rewrite_paths_with_no_notes_reports_zero(env):
@@ -871,7 +886,7 @@ def test_rewrite_paths_with_no_moves_in_the_layout_changes_nothing(env):
     note.parent.mkdir(parents=True)
     note.write_text(f"{env.home}/src/old/r1\n")
     assert run(env, "rewrite-paths", "--apply") == (0, "rewrote 0 paths\n")
-    assert note.read_text() == f"{env.home}/src/old/r1\n"
+    assert note.read_text(encoding="utf-8") == f"{env.home}/src/old/r1\n"
 
 
 # ------------------------------------------------------------ session-start
@@ -1253,7 +1268,7 @@ def test_digest_writes_the_full_check_grouped_by_item_to_the_state_dir(env):
         0,
         f"wrote {target}; findings: 3 (1 stale, 1 finished, 1 PRs merged)\n",
     )
-    assert target.read_text() == DIGEST_TEXT
+    assert target.read_text(encoding="utf-8") == DIGEST_TEXT
 
 
 def test_digest_counts_every_kind_of_local_finding(env):
@@ -1281,7 +1296,7 @@ def test_digest_names_the_prs_over_the_lookup_limit(env, monkeypatch):
     write_item(env.items_dir, "rollout", extra="prs: [11, 12]\n")
     session = _RoutedAdo({PR_URL.format(11): (200, {"status": "active"})})
     assert run(_ado_env(env, lambda name: session), "digest")[0] == 0
-    lines = (env.worklog_dir / ".state" / "digest.md").read_text().splitlines()
+    lines = (env.worklog_dir / ".state" / "digest.md").read_text(encoding="utf-8").splitlines()
     assert (lines[3], lines[-1]) == (
         "Findings: 1 (1 not looked up)",
         "- 1 lookups in ado skipped (limit 1 per run): !12; close finished items to get under it",
@@ -1291,7 +1306,11 @@ def test_digest_names_the_prs_over_the_lookup_limit(env, monkeypatch):
 def test_digest_replaces_the_digest_of_an_earlier_run(env):
     _write_digest(env, "old digest\n")
     assert run(_ado_env(env, lambda name: _RoutedAdo({})), "digest")[0] == 0
-    assert (env.worklog_dir / ".state" / "digest.md").read_text().startswith("# Worklog digest\n")
+    assert (
+        (env.worklog_dir / ".state" / "digest.md")
+        .read_text(encoding="utf-8")
+        .startswith("# Worklog digest\n")
+    )
 
 
 def test_digest_text_of_a_missing_digest_is_empty(env):
@@ -1351,7 +1370,7 @@ def test_digest_records_an_ado_failure_as_a_finding_and_still_succeeds(env, fact
     code, out = run(_ado_env(env, factory), "digest")
     target = env.worklog_dir / ".state" / "digest.md"
     assert (code, out) == (0, f"wrote {target}; findings: 1 (1 tracker failed)\n")
-    assert target.read_text().splitlines()[-3:] == [
+    assert target.read_text(encoding="utf-8").splitlines()[-3:] == [
         "## General",
         "",
         f"- ado lookup failed: {reason}; its work item and PR findings are missing",
@@ -1364,7 +1383,7 @@ def test_digest_records_a_failed_local_check_and_still_runs_the_ado_part(env):
     bad.mkdir(parents=True)
     session = _RoutedAdo({PR_URL.format(11): (200, {"status": "completed"})})
     code, _ = run(_ado_env(env, lambda name: session), "digest")
-    lines = (env.worklog_dir / ".state" / "digest.md").read_text().splitlines()
+    lines = (env.worklog_dir / ".state" / "digest.md").read_text(encoding="utf-8").splitlines()
     assert code == 0
     assert lines[3] == "Findings: 2 (1 check failed, 1 PRs merged)"
     assert lines[7:] == [
@@ -1374,8 +1393,18 @@ def test_digest_records_a_failed_local_check_and_still_runs_the_ado_part(env):
         "",
         "## General",
         "",
-        f"- local check failed: [Errno 21] Is a directory: '{bad}'",
+        f"- local check failed: {_open_error(bad)}",
     ]
+
+
+def _open_error(path):
+    """What opening ``path`` raises: a directory gives EISDIR on Linux and macOS
+    and EACCES on Windows."""
+    try:
+        path.open(encoding="utf-8")
+    except OSError as exc:
+        return str(exc)
+    raise AssertionError(f"{path} opened")
 
 
 def test_digest_fails_only_when_the_digest_cannot_be_written(env):
@@ -1465,10 +1494,11 @@ def test_inventory_overwrites_tables_when_the_inventory_dir_already_exists(env):
     code, out = run(env, "inventory")
     assert (code, out) == (0, f"0 sessions, 0 checkouts -> {target}\n")
     assert sorted(p.name for p in target.iterdir()) == ["repos.md", "sessions.md"]
-    assert (target / "repos.md").read_text() != "old\n"
+    assert (target / "repos.md").read_text(encoding="utf-8") != "old\n"
 
 
 @pytest.mark.skipif(GIT is None, reason="git required")
+@RELOCATE
 def test_relocate_apply_moves_a_repo_and_its_real_linked_worktree_and_repairs_the_links(env):
     root = env.home / "src"
     write_layout(
@@ -1659,7 +1689,7 @@ def test_run_wires_argv_home_today_and_stdout_into_the_command(env, monkeypatch,
     write_config(env, monkeypatch)
     monkeypatch.setenv("WORKLOG_DATA", str(env.worklog_dir))
     monkeypatch.setattr(cli, "dt", SimpleNamespace(date=_FixedDate, timedelta=dt.timedelta))
-    monkeypatch.setenv("HOME", str(env.home))
+    set_home(monkeypatch, env.home)
     claude = env.home / ".claude"
     (claude / "projects" / "-p").mkdir(parents=True)
     write_item(env.items_dir, "fin", extra="ado: [7]\n")
@@ -1684,7 +1714,7 @@ def test_run_wires_argv_home_today_and_stdout_into_the_command(env, monkeypatch,
 def test_run_hands_stdin_to_the_session_start_hook(env, monkeypatch, capsys):
     write_layout(env)
     monkeypatch.setenv("WORKLOG_DATA", str(env.worklog_dir))
-    monkeypatch.setenv("HOME", str(env.home))
+    set_home(monkeypatch, env.home)
     monkeypatch.setattr(sys, "argv", ["worklog", "session-start"])
     monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"cwd": "/elsewhere"})))
     assert cli.run() == 0
@@ -1694,7 +1724,7 @@ def test_run_hands_stdin_to_the_session_start_hook(env, monkeypatch, capsys):
 def test_run_hands_stdout_to_the_session_start_hook(env, monkeypatch, capsys):
     write_layout(env)
     monkeypatch.setenv("WORKLOG_DATA", str(env.worklog_dir))
-    monkeypatch.setenv("HOME", str(env.home))
+    set_home(monkeypatch, env.home)
     monkeypatch.setattr(sys, "argv", ["worklog", "session-start"])
     monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"cwd": str(env.home / "src")})))
     assert cli.run() == 0
@@ -2044,7 +2074,7 @@ def test_run_gives_the_commands_the_real_home_so_tilde_paths_are_rewritten(
     move_layout(env)
     write_config(env, monkeypatch)
     monkeypatch.setenv("WORKLOG_DATA", str(env.worklog_dir))
-    monkeypatch.setenv("HOME", str(env.home))
+    set_home(monkeypatch, env.home)
     note = write_item(env.items_dir, "n", group="g", body="see ~/src/old/r1/README\n")
     monkeypatch.setattr(sys, "argv", ["worklog", "rewrite-paths"])
     assert cli.run() == 0
@@ -2239,7 +2269,7 @@ def _stop_event(env, tool_uses=20, *records, **extra):
 
 def _ledger(env):
     path = env.worklog_dir / ".state" / "ledger.jsonl"
-    return [json.loads(line) for line in path.read_text().splitlines()]
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
 
 
 def _ledger_record(**fields):
@@ -2344,7 +2374,7 @@ def test_stop_reads_only_what_the_transcript_gained_since_the_last_turn(env):
     stop_hook(env, event)
     first = _size(event)
     later = _tool_record(3, timestamp="2026-11-24T11:00:00Z", cwd="/r/app", gitBranch="feat/x")
-    with open(event["transcript_path"], "a", encoding="utf-8") as transcript:
+    with open(event["transcript_path"], "a", encoding="utf-8", newline="") as transcript:
         transcript.write(json.dumps(later) + "\n" + '{"type": "assistant", "timest')
     stop_hook(env, event)
     assert _ledger(env) == [
@@ -2541,14 +2571,14 @@ def test_oneoff_records_the_session_with_its_reason_and_date(env):
         0,
         f"recorded {SID} as a one-off\n",
     )
-    assert (env.worklog_dir / ".state" / "oneoffs.jsonl").read_text() == (
+    assert (env.worklog_dir / ".state" / "oneoffs.jsonl").read_text(encoding="utf-8") == (
         f'{{"session_id":"{SID}","reason":"quick question","recorded":"2026-11-24"}}\n'
     )
 
 
 def test_oneoff_without_a_reason_records_an_empty_one(env):
     assert run(env, "oneoff", "--session", SID)[0] == 0
-    assert (env.worklog_dir / ".state" / "oneoffs.jsonl").read_text() == (
+    assert (env.worklog_dir / ".state" / "oneoffs.jsonl").read_text(encoding="utf-8") == (
         f'{{"session_id":"{SID}","reason":"","recorded":"2026-11-24"}}\n'
     )
 
@@ -2623,7 +2653,7 @@ def test_env_defaults_to_the_process_environment_the_built_in_config_and_the_rea
 
 def _no_data_dir(monkeypatch, home, *argv):
     monkeypatch.delenv("WORKLOG_DATA", raising=False)
-    monkeypatch.setenv("HOME", str(home))
+    set_home(monkeypatch, home)
     monkeypatch.setattr(sys, "argv", ["worklog", *argv])
 
 
@@ -2778,7 +2808,7 @@ def test_run_of_init_creates_the_default_data_dir_and_the_starter_config(
     assert cli.run() == 0
     data = tmp_path / "worklog"
     assert (data / "items").is_dir()
-    assert config.read_text().splitlines()[1] == 'data_dir = "~/worklog"'
+    assert config.read_text(encoding="utf-8").splitlines()[1] == 'data_dir = "~/worklog"'
     assert capsys.readouterr().out.endswith(f"worklog data in {data}; next: `worklog doctor`\n")
 
 
@@ -2866,7 +2896,7 @@ def test_precommit_refuses_a_staged_item_that_does_not_parse_and_reads_the_index
     assert run(env, "precommit") == (
         1,
         "worklog pre-commit: items/gitops/kube.md does not parse: "
-        "items/gitops/kube.md: must start with a '---' line\n",
+        f"{Path('items', 'gitops', 'kube.md')}: must start with a '---' line\n",
     )
 
 
@@ -2916,7 +2946,7 @@ def test_stop_never_auto_attaches_to_a_closed_item(env):
 
 
 def _oneoffs_text(env):
-    return (env.worklog_dir / ".state" / "oneoffs.jsonl").read_text()
+    return (env.worklog_dir / ".state" / "oneoffs.jsonl").read_text(encoding="utf-8")
 
 
 def test_attach_cancels_the_one_off_of_the_session_with_a_tombstone(env):
@@ -3065,7 +3095,7 @@ def _forgotten(sid):
 def test_digest_writes_digest_json_with_the_structured_findings(env):
     write_item(env.items_dir, "old", updated="2026-11-01")
     assert run(_ado_env(env, lambda name: _RoutedAdo({})), "digest")[0] == 0
-    data = json.loads((env.worklog_dir / ".state" / "digest.json").read_text())
+    data = json.loads((env.worklog_dir / ".state" / "digest.json").read_text(encoding="utf-8"))
     assert data["generated"] == "2026-11-24 06:02"
     assert [(f["kind"], f["item"], f["status"]) for f in data["findings"]] == [
         ("stale", "gitops/old", "active")

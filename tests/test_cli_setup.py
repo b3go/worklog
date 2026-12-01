@@ -8,7 +8,7 @@ from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
-from conftest import write_item
+from conftest import set_home, write_item
 from test_cli import GIT, NEEDS_GIT, Env, env, isolate_git, run, write_layout
 from test_trackers import FakeResponse, FakeSession
 
@@ -64,7 +64,8 @@ def test_init_creates_the_data_repo_the_guard_and_a_starter_config(fresh):
     assert (data / "sessions.tsv").read_text() == ""
     assert (data / ".gitignore").read_text() == ".state/\nINDEX.md\n"
     assert hook.read_text() == PRE_COMMIT_HOOK
-    assert stat.S_IMODE(hook.stat().st_mode) == 0o755
+    # Windows has no execute bit: a writable file reports 0o666 there.
+    assert stat.S_IMODE(hook.stat().st_mode) == (0o755 if os.name == "posix" else 0o666)
     assert config.read_text().splitlines()[1] == 'data_dir = "~/data"'
     assert _git(data, "log", "--format=%s", "--name-only") == (
         "chore: ignore worklog state\n\n.gitignore\n"
@@ -94,7 +95,8 @@ def test_init_completes_an_existing_repo_and_leaves_another_pre_commit_hook_alon
     _git(data, "init", "-q", "-b", "main")
     _git(data, "config", "core.hooksPath", ".githooks")
     (data / ".githooks").mkdir()
-    (data / ".githooks" / "pre-commit").write_text('#!/bin/sh\nexec "$launcher" precommit\n')
+    # A no-op: git on Windows runs hooks without an execute bit, so init's commit runs it.
+    (data / ".githooks" / "pre-commit").write_text('#!/bin/sh\n: "$launcher" precommit\n')
     (data / ".gitignore").write_text(".state/\n")
     out = run(fresh, "init", "--data", str(data))[1]
     assert out.splitlines()[:2] == [
@@ -125,7 +127,7 @@ def test_init_does_not_write_into_a_hooks_folder_outside_the_data_dir(fresh):
 def test_init_with_data_expands_the_home_folder_and_writes_it_to_the_starter_config(
     fresh, monkeypatch
 ):
-    monkeypatch.setenv("HOME", str(fresh.home))
+    set_home(monkeypatch, fresh.home)
     code, out = run(fresh, "init", "--data", "~/wl")
     assert (code, out.splitlines()[-1]) == (
         0,
@@ -138,7 +140,7 @@ def test_init_with_data_expands_the_home_folder_and_writes_it_to_the_starter_con
 @NEEDS_GIT
 def test_init_warns_when_the_config_names_another_data_dir(fresh):
     path = fresh.home / "config.toml"
-    path.write_text(f'data_dir = "{fresh.home / "other"}"\n')
+    path.write_text(f"data_dir = {json.dumps(str(fresh.home / 'other'))}\n")
     fresh.config = load_config(path, read_optional, fresh.home)
     code, out = run(fresh, "init", "--data", str(fresh.worklog_dir))
     assert (code, out.splitlines()[-2]) == (
@@ -641,7 +643,7 @@ def test_init_creates_a_missing_nested_hooks_folder_inside_the_data_dir(fresh):
 @NEEDS_GIT
 def test_init_without_data_uses_the_data_dir_the_config_names(fresh):
     path = fresh.home / "config.toml"
-    path.write_text(f'data_dir = "{fresh.home / "from-config"}"\n')
+    path.write_text(f"data_dir = {json.dumps(str(fresh.home / 'from-config'))}\n")
     fresh.config = load_config(path, read_optional, fresh.home)
     fresh.worklog_dir = fresh.home / "from-config"
     assert run(fresh, "init")[1].splitlines()[-1] == (

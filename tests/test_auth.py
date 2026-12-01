@@ -132,7 +132,7 @@ def test_python_session_puts_the_path_first_once_and_calls_the_factory():
     io_ = _io(sys_path=path, import_module=import_module)
     assert python_session(auth, io_) is session
     assert python_session(auth, io_) is session
-    assert (path, imported) == (["/helpers", "/already"], ["pkg.auth", "pkg.auth"])
+    assert (path, imported) == ([str(Path("/helpers")), "/already"], ["pkg.auth", "pkg.auth"])
 
 
 def test_python_session_reports_a_module_that_does_not_import():

@@ -1,8 +1,10 @@
+import sys
 from pathlib import Path
 
 import pytest
-from conftest import layout_data
+from conftest import layout_data, native
 
+from worklog.encoding import project_dir_name
 from worklog.layout import parse_layout
 from worklog.relocate import (
     LiveSession,
@@ -21,6 +23,24 @@ from worklog.relocate import (
 
 CLAUDE = Path("/c")
 P = CLAUDE / "projects"
+
+
+# relocate runs on Linux only (it reads /proc), and remap_path matches a
+# moved folder's descendants at "/" boundaries, so a worktree nested in a
+# moved folder is not remapped under Windows path spelling.
+NESTED_REMAP = pytest.mark.skipif(
+    sys.platform == "win32", reason="relocate is Linux only: nested paths remap at '/' boundaries"
+)
+
+
+def n(posix: str) -> str:
+    """A rooted test path under the layout root as the product spells it here."""
+    return str(native(posix))
+
+
+def project(posix: str) -> str:
+    """The Claude project dir name of a rooted test path on this platform."""
+    return project_dir_name(n(posix))
 
 
 class FakeProbe:
@@ -49,59 +69,63 @@ class FakeProbe:
 def _probe(**kwargs):
     defaults = {
         "existing": [
-            P / "-src-repos-app-manifests",
-            P / "-src-microk8s",
-            "/src/repos/app-manifests",
-            "/src/repos/app-manifests-obs",
-            "/src/k8s-admin",
+            P / project(n("/src/repos/app-manifests")),
+            P / project(n("/src/microk8s")),
+            n("/src/repos/app-manifests"),
+            n("/src/repos/app-manifests-obs"),
+            n("/src/k8s-admin"),
         ],
         "worktrees": {
-            "/src/repos/app-manifests": [
-                "/src/repos/app-manifests-obs",
-                "/src/repos/app-manifests/.claude/worktrees/agent-1",
+            n("/src/repos/app-manifests"): [
+                n("/src/repos/app-manifests-obs"),
+                n("/src/repos/app-manifests/.claude/worktrees/agent-1"),
             ],
-            "/src/k8s-admin": [],
+            n("/src/k8s-admin"): [],
         },
-        "mains": {"/src/repos/app-manifests-obs": "/src/repos/app-manifests"},
+        "mains": {n("/src/repos/app-manifests-obs"): n("/src/repos/app-manifests")},
     }
     defaults.update(kwargs)
     return FakeProbe(**defaults)
 
 
+@NESTED_REMAP
 def test_build_plan_moves_repairs_and_merges_one_group():
     plan = build_plan(parse_layout(layout_data()), ["gitops"], CLAUDE, _probe())
-    target = P / "-src-gitops"
+    target = P / project(n("/src/gitops"))
     assert plan == [
         MoveDir(
-            Path("/src/repos/app-manifests-obs"), Path("/src/gitops/worktrees/app-manifests--obs")
+            native("/src/repos/app-manifests-obs"),
+            native("/src/gitops/worktrees/app-manifests--obs"),
         ),
-        MoveDir(Path("/src/repos/app-manifests"), Path("/src/gitops/app-manifests")),
-        MoveDir(Path("/src/k8s-admin"), Path("/src/gitops/k8s-admin")),
+        MoveDir(native("/src/repos/app-manifests"), native("/src/gitops/app-manifests")),
+        MoveDir(native("/src/k8s-admin"), native("/src/gitops/k8s-admin")),
         RepairWorktrees(
-            Path("/src/gitops/app-manifests"),
+            native("/src/gitops/app-manifests"),
             (
-                Path("/src/gitops/app-manifests/.claude/worktrees/agent-1"),
-                Path("/src/gitops/worktrees/app-manifests--obs"),
+                native("/src/gitops/app-manifests/.claude/worktrees/agent-1"),
+                native("/src/gitops/worktrees/app-manifests--obs"),
             ),
         ),
-        MergeProject(Path("/src/repos/app-manifests"), P / "-src-repos-app-manifests", target),
-        MergeProject(Path("/src/microk8s"), P / "-src-microk8s", target),
-        MoveSession("abc", P / "-src", target),
+        MergeProject(
+            native("/src/repos/app-manifests"), P / project(n("/src/repos/app-manifests")), target
+        ),
+        MergeProject(native("/src/microk8s"), P / project(n("/src/microk8s")), target),
+        MoveSession("abc", P / project(n("/src")), target),
         RewriteHistory(
             CLAUDE / "history.jsonl",
             (
-                ("/src/repos/app-manifests-obs", "/src/gitops"),
-                ("/src/repos/app-manifests", "/src/gitops"),
-                ("/src/k8s-admin", "/src/gitops"),
+                (n("/src/repos/app-manifests-obs"), n("/src/gitops")),
+                (n("/src/repos/app-manifests"), n("/src/gitops")),
+                (n("/src/k8s-admin"), n("/src/gitops")),
             ),
-            (("/src/microk8s", "/src/gitops"),),
+            ((n("/src/microk8s"), n("/src/gitops")),),
         ),
         RepointSymlinks(
             CLAUDE / "skills",
             (
-                ("/src/repos/app-manifests-obs", "/src/gitops/worktrees/app-manifests--obs"),
-                ("/src/repos/app-manifests", "/src/gitops/app-manifests"),
-                ("/src/k8s-admin", "/src/gitops/k8s-admin"),
+                (n("/src/repos/app-manifests-obs"), n("/src/gitops/worktrees/app-manifests--obs")),
+                (n("/src/repos/app-manifests"), n("/src/gitops/app-manifests")),
+                (n("/src/k8s-admin"), n("/src/gitops/k8s-admin")),
             ),
         ),
     ]
@@ -111,20 +135,20 @@ def test_moving_only_a_worktree_repairs_it_from_its_unmoved_main():
     data = layout_data()
     data["groups"]["tooling"]["worktrees"] = {"wt": "wt"}
     probe = FakeProbe(
-        existing=["/src/wt", "/src/agent-skills"],
-        worktrees={"/src/agent-skills": []},
-        mains={"/src/wt": "/src/main"},
+        existing=[n("/src/wt"), n("/src/agent-skills")],
+        worktrees={n("/src/agent-skills"): []},
+        mains={n("/src/wt"): n("/src/main")},
     )
     plan = build_plan(parse_layout(data), ["tooling"], CLAUDE, probe)
-    assert RepairWorktrees(Path("/src/main"), (Path("/src/tooling/worktrees/wt"),)) in plan
+    assert RepairWorktrees(native("/src/main"), (native("/src/tooling/worktrees/wt"),)) in plan
 
 
 def test_archive_only_plan_moves_folders_and_repoints_without_history():
-    probe = FakeProbe(existing=["/src/devops/ArgoCD"], worktrees={"/src/devops/ArgoCD": []})
+    probe = FakeProbe(existing=[n("/src/devops/ArgoCD")], worktrees={n("/src/devops/ArgoCD"): []})
     plan = build_plan(parse_layout(layout_data()), [], CLAUDE, probe, include_archive=True)
     assert plan == [
-        MoveDir(Path("/src/devops/ArgoCD"), Path("/src/_archive/ArgoCD")),
-        RepointSymlinks(CLAUDE / "skills", (("/src/devops/ArgoCD", "/src/_archive/ArgoCD"),)),
+        MoveDir(native("/src/devops/ArgoCD"), native("/src/_archive/ArgoCD")),
+        RepointSymlinks(CLAUDE / "skills", ((n("/src/devops/ArgoCD"), n("/src/_archive/ArgoCD")),)),
     ]
 
 
@@ -136,7 +160,7 @@ def test_build_plan_rejects_unknown_groups_and_fake_worktrees():
     layout = parse_layout(layout_data())
     with pytest.raises(PlanError, match=r"unknown groups \['nope'\]"):
         build_plan(layout, ["nope"], CLAUDE, FakeProbe())
-    probe = _probe(mains={"/src/repos/app-manifests-obs": None})
+    probe = _probe(mains={n("/src/repos/app-manifests-obs"): None})
     with pytest.raises(PlanError, match="is listed as a worktree but is not one"):
         build_plan(layout, ["gitops"], CLAUDE, probe)
 
@@ -161,9 +185,9 @@ def test_check_plan_reports_every_problem():
         LiveSession("s2", Path("/elsewhere")),
     ]
     assert check_plan(plan, probe, live) == [
-        "missing: /a",
-        "already exists: /d",
-        "session here is running in /m; exit it first",
+        f"missing: {Path('/a')}",
+        f"already exists: {Path('/d')}",
+        f"session here is running in {Path('/m')}; exit it first",
         f"missing transcript: s1 in {P / '-x'}",
         "session s2 is running; exit it first",
     ]
@@ -194,12 +218,12 @@ def test_describe_has_one_line_per_action_type():
         describe(RepointSymlinks(Path("/s"), (("a", "b"), ("c", "d")))),
     ]
     assert lines == [
-        "move      /a -> /b",
-        "repair    /m: /w1 /w2",
+        f"move      {Path('/a')} -> {Path('/b')}",
+        f"repair    {Path('/m')}: {Path('/w1')} {Path('/w2')}",
         "sessions  -a -> -g",
         "session   s: -a -> -g",
-        "history   /h (1 project paths)",
-        "symlinks  /s (2 moved paths)",
+        f"history   {Path('/h')} (1 project paths)",
+        f"symlinks  {Path('/s')} (2 moved paths)",
     ]
 
 
@@ -256,10 +280,10 @@ def test_apply_plan_runs_actions_in_order_and_reports_counts():
         ("repoint_symlinks", Path("/s"), {"/a": "/b"}),
     ]
     assert lines[4:] == [
-        "history   /h (2 project paths): 3 entries rewritten",
-        "symlinks  /s (1 moved paths): 2 links repointed",
+        f"history   {Path('/h')} (2 project paths): 3 entries rewritten",
+        f"symlinks  {Path('/s')} (1 moved paths): 2 links repointed",
     ]
-    assert lines[0] == "move      /a -> /b"
+    assert lines[0] == f"move      {Path('/a')} -> {Path('/b')}"
 
 
 def test_apply_plan_stops_at_the_first_failure():
@@ -271,40 +295,41 @@ def test_apply_plan_stops_at_the_first_failure():
 
 def test_stale_worktree_entries_not_moved_by_the_plan_are_left_out_of_repairs():
     probe = _probe(prunable=["/tmp/scratch"])
-    probe.worktrees[Path("/src/k8s-admin")] = [Path("/tmp/scratch")]
+    probe.worktrees[native("/src/k8s-admin")] = [Path("/tmp/scratch")]
     plan = build_plan(parse_layout(layout_data()), ["gitops"], CLAUDE, probe)
     repairs = [a for a in plan if isinstance(a, RepairWorktrees)]
-    assert [r.main for r in repairs] == [Path("/src/gitops/app-manifests")]
+    assert [r.main for r in repairs] == [native("/src/gitops/app-manifests")]
 
 
+@NESTED_REMAP
 def test_rerun_after_the_moves_plans_the_repairs_from_the_new_locations():
     probe = _probe(
         existing=[
-            "/src/gitops/app-manifests",
-            "/src/gitops/worktrees/app-manifests--obs",
-            "/src/gitops/k8s-admin",
-            "/src/gitops/app-manifests/.claude/worktrees/agent-1",
+            n("/src/gitops/app-manifests"),
+            n("/src/gitops/worktrees/app-manifests--obs"),
+            n("/src/gitops/k8s-admin"),
+            n("/src/gitops/app-manifests/.claude/worktrees/agent-1"),
         ],
         worktrees={
-            "/src/gitops/app-manifests": [
-                "/src/repos/app-manifests-obs",
-                "/src/repos/app-manifests/.claude/worktrees/agent-1",
+            n("/src/gitops/app-manifests"): [
+                n("/src/repos/app-manifests-obs"),
+                n("/src/repos/app-manifests/.claude/worktrees/agent-1"),
             ],
-            "/src/gitops/k8s-admin": [],
+            n("/src/gitops/k8s-admin"): [],
         },
-        mains={"/src/gitops/worktrees/app-manifests--obs": "/src/repos/app-manifests"},
+        mains={n("/src/gitops/worktrees/app-manifests--obs"): n("/src/repos/app-manifests")},
         prunable=[
-            "/src/repos/app-manifests-obs",
-            "/src/repos/app-manifests/.claude/worktrees/agent-1",
+            n("/src/repos/app-manifests-obs"),
+            n("/src/repos/app-manifests/.claude/worktrees/agent-1"),
         ],
     )
     plan = build_plan(parse_layout(layout_data()), ["gitops"], CLAUDE, probe)
     assert (
         RepairWorktrees(
-            Path("/src/gitops/app-manifests"),
+            native("/src/gitops/app-manifests"),
             (
-                Path("/src/gitops/app-manifests/.claude/worktrees/agent-1"),
-                Path("/src/gitops/worktrees/app-manifests--obs"),
+                native("/src/gitops/app-manifests/.claude/worktrees/agent-1"),
+                native("/src/gitops/worktrees/app-manifests--obs"),
             ),
         )
         in plan
@@ -324,44 +349,45 @@ def test_check_plan_refuses_repairs_of_paths_that_will_not_exist():
         RepairWorktrees(Path("/new/main"), (Path("/new/main/.wt/a"), Path("/gone"))),
     ]
     probe = FakeProbe(existing=["/old/main", "/old/main/.wt/a"])
-    assert check_plan(plan, probe, []) == ["worktree to repair does not exist: /gone"]
+    assert check_plan(plan, probe, []) == [f"worktree to repair does not exist: {Path('/gone')}"]
 
 
 def test_check_plan_names_any_process_working_inside_a_moved_folder():
     plan = [MoveDir(Path("/a"), Path("/b"))]
     live = [LiveSession("", Path("/a/x"), "process 42 (bash)")]
     assert check_plan(plan, FakeProbe(existing=["/a"]), live) == [
-        "process 42 (bash) is running in /a/x; exit it first"
+        f"process 42 (bash) is running in {Path('/a/x')}; exit it first"
     ]
 
 
+@NESTED_REMAP
 def test_a_stale_entry_listed_before_a_live_worktree_does_not_hide_the_live_one():
     probe = _probe(prunable=["/tmp/scratch"])
-    probe.worktrees[Path("/src/k8s-admin")] = [
+    probe.worktrees[native("/src/k8s-admin")] = [
         Path("/tmp/scratch"),
-        Path("/src/k8s-admin/.claude/worktrees/a"),
+        native("/src/k8s-admin/.claude/worktrees/a"),
     ]
     plan = build_plan(parse_layout(layout_data()), ["gitops"], CLAUDE, probe)
     repairs = [a for a in plan if isinstance(a, RepairWorktrees)]
     assert repairs == [
         RepairWorktrees(
-            Path("/src/gitops/app-manifests"),
+            native("/src/gitops/app-manifests"),
             (
-                Path("/src/gitops/app-manifests/.claude/worktrees/agent-1"),
-                Path("/src/gitops/worktrees/app-manifests--obs"),
+                native("/src/gitops/app-manifests/.claude/worktrees/agent-1"),
+                native("/src/gitops/worktrees/app-manifests--obs"),
             ),
         ),
         RepairWorktrees(
-            Path("/src/gitops/k8s-admin"), (Path("/src/gitops/k8s-admin/.claude/worktrees/a"),)
+            native("/src/gitops/k8s-admin"), (native("/src/gitops/k8s-admin/.claude/worktrees/a"),)
         ),
     ]
 
 
 def _two_group_probe():
     probe = _probe()
-    probe.existing |= {Path("/src/agent-skills"), Path("/src/wt")}
-    probe.worktrees[Path("/src/agent-skills")] = []
-    probe.mains[Path("/src/wt")] = Path("/src/main")
+    probe.existing |= {native("/src/agent-skills"), native("/src/wt")}
+    probe.worktrees[native("/src/agent-skills")] = []
+    probe.mains[native("/src/wt")] = native("/src/main")
     return probe
 
 
@@ -372,18 +398,19 @@ def _two_group_layout():
     return parse_layout(data)
 
 
+@NESTED_REMAP
 def test_a_repo_entry_does_not_stop_the_repairs_of_worktrees_listed_after_it():
     plan = build_plan(_two_group_layout(), ["gitops", "tooling"], CLAUDE, _two_group_probe())
     repairs = [a for a in plan if isinstance(a, RepairWorktrees)]
     assert repairs == [
         RepairWorktrees(
-            Path("/src/gitops/app-manifests"),
+            native("/src/gitops/app-manifests"),
             (
-                Path("/src/gitops/app-manifests/.claude/worktrees/agent-1"),
-                Path("/src/gitops/worktrees/app-manifests--obs"),
+                native("/src/gitops/app-manifests/.claude/worktrees/agent-1"),
+                native("/src/gitops/worktrees/app-manifests--obs"),
             ),
         ),
-        RepairWorktrees(Path("/src/main"), (Path("/src/tooling/worktrees/wt"),)),
+        RepairWorktrees(native("/src/main"), (native("/src/tooling/worktrees/wt"),)),
     ]
 
 
@@ -394,37 +421,38 @@ def test_history_rewrite_for_two_groups_holds_both_groups_moves_and_exact_entrie
         RewriteHistory(
             CLAUDE / "history.jsonl",
             (
-                ("/src/repos/app-manifests-obs", "/src/gitops"),
-                ("/src/repos/app-manifests", "/src/gitops"),
-                ("/src/k8s-admin", "/src/gitops"),
-                ("/src/wt", "/src/tooling"),
-                ("/src/agent-skills", "/src/tooling"),
+                (n("/src/repos/app-manifests-obs"), n("/src/gitops")),
+                (n("/src/repos/app-manifests"), n("/src/gitops")),
+                (n("/src/k8s-admin"), n("/src/gitops")),
+                (n("/src/wt"), n("/src/tooling")),
+                (n("/src/agent-skills"), n("/src/tooling")),
             ),
-            (("/src/microk8s", "/src/gitops"), ("/src/tproj", "/src/tooling")),
+            ((n("/src/microk8s"), n("/src/gitops")), (n("/src/tproj"), n("/src/tooling"))),
         )
     ]
 
 
 def test_including_the_archive_keeps_the_moves_of_the_requested_groups():
     probe = _probe()
-    probe.existing.add(Path("/src/devops/ArgoCD"))
-    probe.worktrees[Path("/src/devops/ArgoCD")] = []
+    probe.existing.add(native("/src/devops/ArgoCD"))
+    probe.worktrees[native("/src/devops/ArgoCD")] = []
     plan = build_plan(parse_layout(layout_data()), ["gitops"], CLAUDE, probe, include_archive=True)
     assert [a for a in plan if isinstance(a, MoveDir)] == [
         MoveDir(
-            Path("/src/repos/app-manifests-obs"), Path("/src/gitops/worktrees/app-manifests--obs")
+            native("/src/repos/app-manifests-obs"),
+            native("/src/gitops/worktrees/app-manifests--obs"),
         ),
-        MoveDir(Path("/src/repos/app-manifests"), Path("/src/gitops/app-manifests")),
-        MoveDir(Path("/src/k8s-admin"), Path("/src/gitops/k8s-admin")),
-        MoveDir(Path("/src/devops/ArgoCD"), Path("/src/_archive/ArgoCD")),
+        MoveDir(native("/src/repos/app-manifests"), native("/src/gitops/app-manifests")),
+        MoveDir(native("/src/k8s-admin"), native("/src/gitops/k8s-admin")),
+        MoveDir(native("/src/devops/ArgoCD"), native("/src/_archive/ArgoCD")),
     ]
     assert plan[-1] == RepointSymlinks(
         CLAUDE / "skills",
         (
-            ("/src/repos/app-manifests-obs", "/src/gitops/worktrees/app-manifests--obs"),
-            ("/src/repos/app-manifests", "/src/gitops/app-manifests"),
-            ("/src/k8s-admin", "/src/gitops/k8s-admin"),
-            ("/src/devops/ArgoCD", "/src/_archive/ArgoCD"),
+            (n("/src/repos/app-manifests-obs"), n("/src/gitops/worktrees/app-manifests--obs")),
+            (n("/src/repos/app-manifests"), n("/src/gitops/app-manifests")),
+            (n("/src/k8s-admin"), n("/src/gitops/k8s-admin")),
+            (n("/src/devops/ArgoCD"), n("/src/_archive/ArgoCD")),
         ),
     )
 
@@ -450,8 +478,8 @@ def test_check_plan_keeps_checking_repairs_after_an_earlier_error():
         RepairWorktrees(Path("/m"), (Path("/w"),)),
     ]
     assert check_plan(plan, FakeProbe(existing=["/m"]), []) == [
-        "missing: /a",
-        "worktree to repair does not exist: /w",
+        f"missing: {Path('/a')}",
+        f"worktree to repair does not exist: {Path('/w')}",
     ]
 
 

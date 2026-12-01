@@ -2,7 +2,7 @@ import re
 from pathlib import Path
 
 import pytest
-from conftest import layout_data
+from conftest import layout_data, native
 
 from worklog.layout import (
     Group,
@@ -19,7 +19,7 @@ from worklog.layout import (
 
 def test_parse_layout_builds_groups_and_archive():
     layout = parse_layout(layout_data())
-    assert layout.root == Path("/src")
+    assert layout.root == native("/src")
     assert layout.groups["gitops"] == Group(
         name="gitops",
         description="clusters",
@@ -36,11 +36,11 @@ def test_parse_layout_builds_groups_and_archive():
 
 def test_moves_lists_every_folder_with_its_target():
     assert parse_layout(layout_data()).moves() == {
-        Path("/src/repos/app-manifests"): Path("/src/gitops/app-manifests"),
-        Path("/src/k8s-admin"): Path("/src/gitops/k8s-admin"),
-        Path("/src/repos/app-manifests-obs"): Path("/src/gitops/worktrees/app-manifests--obs"),
-        Path("/src/agent-skills"): Path("/src/tooling/agent-skills"),
-        Path("/src/devops/ArgoCD"): Path("/src/_archive/ArgoCD"),
+        native("/src/repos/app-manifests"): native("/src/gitops/app-manifests"),
+        native("/src/k8s-admin"): native("/src/gitops/k8s-admin"),
+        native("/src/repos/app-manifests-obs"): native("/src/gitops/worktrees/app-manifests--obs"),
+        native("/src/agent-skills"): native("/src/tooling/agent-skills"),
+        native("/src/devops/ArgoCD"): native("/src/_archive/ArgoCD"),
     }
 
 
@@ -126,7 +126,9 @@ def test_parse_layout_rejects_invalid_files(data, message):
 
 def test_load_layout_reads_yaml_and_reports_syntax_errors(tmp_path):
     good = tmp_path / "layout.yaml"
-    good.write_text("root: /src\ngroups:\n  tooling:\n    repos: {a: a}\n")
+    good.write_text(
+        f"root: {native('/src').as_posix()}\ngroups:\n  tooling:\n    repos: {{a: a}}\n"
+    )
     assert list(load_layout(good).groups) == ["tooling"]
     bad = tmp_path / "bad.yaml"
     bad.write_text("root: [\n")
@@ -152,7 +154,7 @@ def test_load_layout_reads_yaml_and_reports_syntax_errors(tmp_path):
     ],
 )
 def test_group_of_finds_group_and_repo(cwd, expected):
-    assert group_of(parse_layout(layout_data()), Path(cwd)) == expected
+    assert group_of(parse_layout(layout_data()), native(cwd)) == expected
 
 
 # ------------------------------------------------------------- with_config
@@ -161,11 +163,11 @@ def test_group_of_finds_group_and_repo(cwd, expected):
 def test_a_layout_without_config_has_its_root_as_the_only_root_and_groups_below_it():
     layout = parse_layout(layout_data())
     assert [
-        layout.in_roots(Path("/src")),
-        layout.in_roots(Path("/src/gitops/x")),
-        layout.in_roots(Path("/srcx")),
+        layout.in_roots(native("/src")),
+        layout.in_roots(native("/src/gitops/x")),
+        layout.in_roots(native("/srcx")),
         layout.group_dir("gitops"),
-    ] == [True, True, False, Path("/src/gitops")]
+    ] == [True, True, False, native("/src/gitops")]
 
 
 def test_with_config_without_settings_changes_nothing():
@@ -182,7 +184,7 @@ def test_with_config_sets_the_roots_and_moves_and_adds_groups():
     assert [
         layout.roots,
         layout.in_roots(Path("/b/x")),
-        layout.in_roots(Path("/src/gitops")),
+        layout.in_roots(native("/src/gitops")),
         layout.group_dir("gitops"),
         layout.group_dir("tooling"),
         layout.groups["lab"],
@@ -192,7 +194,7 @@ def test_with_config_sets_the_roots_and_moves_and_adds_groups():
         True,
         False,
         Path("/ops"),
-        Path("/src/tooling"),
+        native("/src/tooling"),
         Group("lab", "", {}, {}, (), {}),
         ["gitops", "tooling", "lab"],
     ]

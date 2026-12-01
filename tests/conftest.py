@@ -15,6 +15,22 @@ from worklog.refs import AZURE_DEVOPS, Catalog, Site
 from worklog.transcripts import Detect
 
 TODAY = dt.date(2026, 11, 24)
+
+
+def native(posix: str) -> Path:
+    """A rooted POSIX-style test path such as ``/src`` as an absolute path on
+    this platform: unchanged on Linux and macOS, on the current drive on
+    Windows, where ``/src`` alone has no drive and is not absolute."""
+    return Path(posix).absolute()
+
+
+def set_home(monkeypatch: pytest.MonkeyPatch, home: Path) -> None:
+    """Make ``Path.home()`` return ``home``: it reads ``HOME`` on Linux and
+    macOS and ``USERPROFILE`` on Windows."""
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+
+
 WAITING = "waiting_on: Sam\nnext_check: 2026-11-30\n"
 
 
@@ -43,7 +59,7 @@ def write_item(items_dir: Path, slug: str, **kwargs) -> Path:
     return path
 
 
-def layout_data(root: str = "/src") -> dict:
+def layout_data(root: str = str(native("/src"))) -> dict:
     return {
         "root": root,
         "groups": {
@@ -77,12 +93,14 @@ def today() -> dt.date:
 
 
 def tree(root: Path) -> dict[str, str | None]:
-    """Snapshot of a directory: relative path -> text, ``None`` for dirs, ``-> x`` for links."""
+    """Snapshot of a directory: relative path -> text, ``None`` for dirs, ``-> x`` for links.
+
+    Paths and link targets are written with ``/`` on every platform."""
     result: dict[str, str | None] = {}
     for path in sorted(root.rglob("*")):
-        rel = str(path.relative_to(root))
+        rel = path.relative_to(root).as_posix()
         if path.is_symlink():
-            result[rel] = f"-> {path.readlink()}"
+            result[rel] = f"-> {path.readlink().as_posix()}"
         elif path.is_dir():
             result[rel] = None
         else:

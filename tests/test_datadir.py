@@ -11,8 +11,8 @@ HOME = Path("/home/u")
     ("environ", "configured", "expected"),
     [
         ({"WORKLOG_DATA": "/env"}, Path("/cfg"), (Path("/env"), "WORKLOG_DATA=/env")),
-        ({"WORKLOG_DATA": ""}, Path("/cfg"), (Path("/cfg"), "data_dir /cfg")),
-        ({}, None, (HOME / "worklog", "the default data dir /home/u/worklog")),
+        ({"WORKLOG_DATA": ""}, Path("/cfg"), (Path("/cfg"), f"data_dir {Path('/cfg')}")),
+        ({}, None, (HOME / "worklog", f"the default data dir {HOME / 'worklog'}")),
     ],
 )
 def test_the_candidate_is_the_environment_then_the_config_then_home_worklog(
