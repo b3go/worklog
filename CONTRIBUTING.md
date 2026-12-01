@@ -7,11 +7,28 @@ conventions for changing worklog itself. User documentation starts at the
 ## Development setup and tests
 
 ```sh
-uv venv .venv && uv pip install -p .venv -r requirements-dev.txt
-.venv/bin/ruff check . && .venv/bin/ruff format --check .
-.venv/bin/pytest --cov=worklog --cov-branch      # fails below 100 % line and branch
-rm -rf mutants && ulimit -c 0 && .venv/bin/mutmut run   # score ≥ 97.5 %
+uv sync                                  # .venv with worklog (editable) and the dev tools
+uv run ruff check . && uv run ruff format --check .
+uv run mypy                              # mypy --strict on worklog/
+uv run pytest --cov                      # fails below 100 % line and branch
+rm -rf mutants && ulimit -c 0 && uv run mutmut run   # score ≥ 97.5 %
+uv run pre-commit install                # optional: the checks above as git hooks
 ```
+
+Runtime dependencies are ranges in `pyproject.toml` (`[project]` and its
+extras); `uv.lock` pins the exact versions CI and `uv sync` install. The
+dev tools are the `dev` group under `[dependency-groups]`. After editing
+either, run `uv lock` and commit `uv.lock`; CI runs `uv sync --locked` and
+fails when the lock is out of date. `prek` runs the same
+`.pre-commit-config.yaml` if you prefer it to `pre-commit`.
+
+`mypy --strict` covers the `worklog` package, which is fully annotated; the
+tests are not type-checked. A targeted `# type: ignore[code]` needs a
+one-line reason.
+
+The pre-commit hooks run `ruff check --fix`, `ruff format`, `mypy` and, as a
+`commit-msg` hook, `.github/scripts/check-commits.sh` on the message. They
+are local `uv run` commands, so they use the tool versions in `uv.lock`.
 
 Delete `mutants/` before every mutmut run after a test change: mutmut keeps
 a stale test-to-function map there and silently ignores new tests. The
@@ -34,8 +51,8 @@ purpose are `WorklogError`s (`worklog/errors.py`); commands and hooks catch
 that base and `OSError`, never a list of builtin types.
 
 To try a change against real data without touching the installed tool, run
-the checkout's code with `uv run --with-editable . worklog ...` or install
-it from the checkout: `uv tool install --force --from . worklog`.
+the checkout's code with `uv run worklog ...` or install it from the
+checkout: `uv tool install --force --from . worklog`.
 
 ## Supported Python versions
 
@@ -50,11 +67,12 @@ version.
 ## CI
 
 GitHub Actions runs the same checks; each job's commands match the ones
-above, with the tools from `requirements-dev.txt` installed by uv 0.13.7.
+above, with `uv sync --locked` (uv 0.13.7) installing the tools in
+`uv.lock`.
 
 | Workflow | When | Job | What |
 |---|---|---|---|
-| `ci.yml` | push to `main`, pull requests, manual | `lint` | `ruff check` and `ruff format --check` |
+| `ci.yml` | push to `main`, pull requests, manual | `lint` | `ruff check`, `ruff format --check` and `mypy` |
 | | | `test (<os>, <python>)` | pytest at 100 % line and branch coverage on Ubuntu and Windows with Python 3.13 and 3.15, and on macOS with 3.15 |
 | | pull requests only | `commits` | `.github/scripts/check-commits.sh`: every commit header is a Conventional Commit of at most 100 characters |
 | `mutation.yml` | Mondays 03:17 UTC, manual | `mutmut` | the mutmut run above; fails below 97.5 % |
@@ -67,8 +85,8 @@ mutants count against it. To check commits before pushing:
 .github/scripts/check-commits.sh origin/main HEAD
 ```
 
-Dependabot opens one grouped pull request a week per ecosystem: `pip`
-(`requirements-dev.txt`, `pyproject.toml`) as `build(deps): ...` and
+Dependabot opens one grouped pull request a week per ecosystem: `uv`
+(`uv.lock`, `pyproject.toml`) as `build(deps): ...` and
 `github-actions` as `ci(deps): ...`, only for releases at least 14 days
 old. Actions are pinned to a commit SHA with the version in a comment.
 

@@ -134,4 +134,4 @@ that moved on since the item's snapshot.
 | [Configuration](docs/configuration.md) | config schema and examples, data directory, groups and roots, layout file, platforms |
 | [Digest and backup](docs/digest-and-backup.md) | daily digest, backup and restore, scheduling on Linux, macOS and Windows |
 | [Commands](docs/commands.md) | command reference |
-| [Contributing](CONTRIBUTING.md) | development setup, tests, mutation bar, commit guard, commit conventions |
+| [Contributing](CONTRIBUTING.md) | development setup, lint and type checks, tests, mutation bar, commit guard, commit conventions |
