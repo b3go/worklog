@@ -1,7 +1,8 @@
 from dataclasses import replace
+from functools import partial
 
 import pytest
-from conftest import TODAY, ado_default, item_text, layout_data, native
+from conftest import ADO_CATALOG, TODAY, item_text, layout_data, native
 
 from worklog.errors import WorklogError
 from worklog.hook import (
@@ -21,7 +22,7 @@ from worklog.layout import parse_layout
 from worklog.ledger import LedgerRecord
 
 # Unit tests run in the Azure DevOps profile the helpers once defaulted to.
-build_context = ado_default(build_context)
+build_context = partial(build_context, catalog=ADO_CATALOG)
 
 LAYOUT = parse_layout(layout_data())
 WORKLOG = native("/w")

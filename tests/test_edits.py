@@ -1,7 +1,8 @@
 import datetime as dt
+from functools import partial
 
 import pytest
-from conftest import TODAY, ado_default
+from conftest import ADO_CATALOG, TODAY
 
 from worklog.edits import (
     TEMPLATE,
@@ -16,8 +17,8 @@ from worklog.frontmatter import Frontmatter, ItemError, Status
 from worklog.refs import Catalog, Site
 
 # Unit tests run in the Azure DevOps profile the helpers once defaulted to.
-apply_assignments = ado_default(apply_assignments)
-new_item = ado_default(new_item)
+apply_assignments = partial(apply_assignments, catalog=ADO_CATALOG)
+new_item = partial(new_item, catalog=ADO_CATALOG)
 
 BASE = {"title": "T", "status": "active", "group": "gitops", "updated": dt.date(2026, 11, 1)}
 
@@ -166,7 +167,7 @@ def test_refs_and_urls_are_stored_in_their_shortest_form():
             parse_assignment("work+=https://ado.example.com/DefaultCollection/p/_workitems/edit/9"),
             parse_assignment("work+=gh:o/r#2"),
         ],
-        catalog,
+        catalog=catalog,
     )
     assert meta == {**BASE, "prs": ["gh:o/r#7", 5], "work": [9, "gh:o/r#2"]}
 

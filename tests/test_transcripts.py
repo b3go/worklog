@@ -1,8 +1,9 @@
 import re
 from dataclasses import replace
+from functools import partial
 
 import pytest
-from conftest import SCRIPT_DETECT, ado_default, jsonl
+from conftest import ADO_CATALOG, SCRIPT_DETECT, jsonl
 
 from worklog.encoding import project_dir_name
 from worklog.refs import Catalog, Site
@@ -16,7 +17,7 @@ from worklog.transcripts import (
 )
 
 # Unit tests run in the Azure DevOps profile the helpers once defaulted to.
-summarize = ado_default(summarize)
+summarize = partial(summarize, catalog=ADO_CATALOG)
 
 
 def test_project_dir_name_replaces_every_non_alphanumeric_character():
@@ -353,7 +354,7 @@ GH_DEFAULT = Catalog(
 
 
 def _summary(*records, catalog=GH_DEFAULT, detect=None):
-    return summarize("sid", "proj", jsonl(*records), detect or Detect(), catalog)
+    return summarize("sid", "proj", jsonl(*records), detect or Detect(), catalog=catalog)
 
 
 def test_mentions_are_tracker_urls_in_stored_form_and_ado_wording_only_with_an_ado_default():

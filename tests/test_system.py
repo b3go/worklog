@@ -9,7 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from conftest import jsonl, tree
+from conftest import FakeGit, done, jsonl, tree
 
 from worklog import system
 from worklog.drift import BranchFacts
@@ -35,31 +35,6 @@ from worklog.system import (
     symlink_updates,
     write_atomic,
 )
-
-
-def done(returncode=0, stdout="", stderr=""):
-    return SimpleNamespace(returncode=returncode, stdout=stdout, stderr=stderr)
-
-
-class FakeGit:
-    """Strict: raises on any (cwd, args) it was not told to expect."""
-
-    def __init__(self, expected):
-        self.expected = {(Path(c), tuple(a)): r for (c, a), r in expected.items()}
-        self.calls = []
-
-    def __call__(self, cwd, args):
-        key = (Path(cwd), tuple(args))
-        if key not in self.expected:
-            raise AssertionError(f"unexpected git call: {key}")
-        self.calls.append(key)
-        return self.expected[key]
-
-
-class NoGit:
-    def __call__(self, cwd, args):
-        raise AssertionError(f"git must not run: {cwd} {list(args)}")
-
 
 # ---------------------------------------------------------------- make_git
 
@@ -129,7 +104,7 @@ def test_probe_exists_for_file_dir_missing_and_broken_symlink(tmp_path):
     (tmp_path / "f").write_text("x")
     (tmp_path / "d").mkdir()
     (tmp_path / "broken").symlink_to(tmp_path / "gone")
-    probe = DiskProbe(NoGit())
+    probe = DiskProbe(FakeGit.forbidden())
     assert {name: probe.exists(tmp_path / name) for name in ("f", "d", "missing", "broken")} == {
         "f": True,
         "d": True,
@@ -139,17 +114,17 @@ def test_probe_exists_for_file_dir_missing_and_broken_symlink(tmp_path):
 
 
 def test_linked_worktrees_without_a_git_dir_is_empty_and_runs_no_git(tmp_path):
-    assert DiskProbe(NoGit()).linked_worktrees(tmp_path) == []
+    assert DiskProbe(FakeGit.forbidden()).linked_worktrees(tmp_path) == []
 
 
 def test_linked_worktrees_of_a_linked_worktree_checkout_is_empty(tmp_path):
     (tmp_path / ".git").write_text("gitdir: /m/.git/worktrees/x\n")
-    assert DiskProbe(NoGit()).linked_worktrees(tmp_path) == []
+    assert DiskProbe(FakeGit.forbidden()).linked_worktrees(tmp_path) == []
 
 
 def test_linked_worktrees_lists_everything_after_the_main_one(tmp_path):
     (tmp_path / ".git").mkdir()
-    git = FakeGit(
+    git = FakeGit.expecting(
         {
             (
                 tmp_path,
@@ -169,7 +144,7 @@ def test_linked_worktrees_lists_everything_after_the_main_one(tmp_path):
 
 def test_linked_worktrees_of_a_repo_without_linked_ones_is_empty(tmp_path):
     (tmp_path / ".git").mkdir()
-    git = FakeGit(
+    git = FakeGit.expecting(
         {
             (
                 tmp_path,
@@ -186,7 +161,7 @@ def test_linked_worktrees_of_a_repo_without_linked_ones_is_empty(tmp_path):
 
 def test_linked_worktrees_raises_with_git_stderr_on_failure(tmp_path):
     (tmp_path / ".git").mkdir()
-    git = FakeGit(
+    git = FakeGit.expecting(
         {
             (
                 tmp_path,
@@ -204,21 +179,21 @@ def test_linked_worktrees_raises_with_git_stderr_on_failure(tmp_path):
 
 
 def test_worktree_main_is_none_without_a_dot_git(tmp_path):
-    assert DiskProbe(NoGit()).worktree_main(tmp_path) is None
+    assert DiskProbe(FakeGit.forbidden()).worktree_main(tmp_path) is None
 
 
 def test_worktree_main_is_none_for_a_clone_with_a_git_dir(tmp_path):
     (tmp_path / ".git").mkdir()
-    assert DiskProbe(NoGit()).worktree_main(tmp_path) is None
+    assert DiskProbe(FakeGit.forbidden()).worktree_main(tmp_path) is None
 
 
 def test_worktree_main_reads_the_gitdir_file(tmp_path):
     (tmp_path / ".git").write_text("gitdir: /m/.git/worktrees/x\n")
-    assert DiskProbe(NoGit()).worktree_main(tmp_path) == Path("/m")
+    assert DiskProbe(FakeGit.forbidden()).worktree_main(tmp_path) == Path("/m")
 
 
 def test_memory_files_of_a_missing_dir_is_empty(tmp_path):
-    assert DiskProbe(NoGit()).memory_files(tmp_path / "memory") == {}
+    assert DiskProbe(FakeGit.forbidden()).memory_files(tmp_path / "memory") == {}
 
 
 def test_memory_files_returns_file_bytes_and_skips_subdirectories(tmp_path):
@@ -226,7 +201,10 @@ def test_memory_files_returns_file_bytes_and_skips_subdirectories(tmp_path):
     (memory / "sub").mkdir(parents=True)
     (memory / "a.md").write_bytes(b"A")
     (memory / "MEMORY.md").write_bytes(b"- a\n")
-    assert DiskProbe(NoGit()).memory_files(memory) == {"a.md": b"A", "MEMORY.md": b"- a\n"}
+    assert DiskProbe(FakeGit.forbidden()).memory_files(memory) == {
+        "a.md": b"A",
+        "MEMORY.md": b"- a\n",
+    }
 
 
 # --------------------------------------------------------- DiskOps.move_dir
@@ -235,7 +213,7 @@ def test_memory_files_returns_file_bytes_and_skips_subdirectories(tmp_path):
 def test_move_dir_renames_and_creates_missing_parents(tmp_path):
     (tmp_path / "src").mkdir()
     (tmp_path / "src" / "f").write_text("x")
-    DiskOps(NoGit()).move_dir(tmp_path / "src", tmp_path / "a" / "b" / "dst")
+    DiskOps(FakeGit.forbidden()).move_dir(tmp_path / "src", tmp_path / "a" / "b" / "dst")
     assert tree(tmp_path) == {"a": None, "a/b": None, "a/b/dst": None, "a/b/dst/f": "x"}
 
 
@@ -244,13 +222,13 @@ def test_move_dir_refuses_an_existing_destination_and_changes_nothing(tmp_path):
     (tmp_path / "dst").mkdir()
     before = tree(tmp_path)
     with pytest.raises(FileExistsError):
-        DiskOps(NoGit()).move_dir(tmp_path / "src", tmp_path / "dst")
+        DiskOps(FakeGit.forbidden()).move_dir(tmp_path / "src", tmp_path / "dst")
     assert tree(tmp_path) == before
 
 
 def test_move_dir_of_a_missing_source_raises(tmp_path):
     with pytest.raises(FileNotFoundError):
-        DiskOps(NoGit()).move_dir(tmp_path / "nope", tmp_path / "dst")
+        DiskOps(FakeGit.forbidden()).move_dir(tmp_path / "nope", tmp_path / "dst")
 
 
 # -------------------------------------------------- DiskOps.repair_worktrees
@@ -258,7 +236,7 @@ def test_move_dir_of_a_missing_source_raises(tmp_path):
 
 def test_repair_worktrees_repairs_then_verifies_each_worktree():
     main, wt1, wt2 = Path("/m"), Path("/w/1"), Path("/w/2")
-    git = FakeGit(
+    git = FakeGit.expecting(
         {
             (
                 main,
@@ -287,14 +265,14 @@ def test_repair_worktrees_repairs_then_verifies_each_worktree():
     )
     DiskOps(git).repair_worktrees(main, (wt1, wt2))
     assert git.calls == [
-        (main, ("worktree", "repair", str(wt1), str(wt2))),
-        (wt1, ("rev-parse", "--git-dir")),
-        (wt2, ("rev-parse", "--git-dir")),
+        (main, ["worktree", "repair", str(wt1), str(wt2)]),
+        (wt1, ["rev-parse", "--git-dir"]),
+        (wt2, ["rev-parse", "--git-dir"]),
     ]
 
 
 def test_repair_worktrees_raises_when_git_repair_fails():
-    git = FakeGit(
+    git = FakeGit.expecting(
         {
             (
                 Path("/m"),
@@ -312,7 +290,7 @@ def test_repair_worktrees_raises_when_git_repair_fails():
 
 
 def test_repair_worktrees_raises_when_a_worktree_is_still_broken_after_repair():
-    git = FakeGit(
+    git = FakeGit.expecting(
         {
             (
                 Path("/m"),
@@ -397,7 +375,7 @@ def test_merge_memory_moves_new_files_and_merges_the_index_then_removes_the_sour
     (src / "MEMORY.md").write_text("- [new](new.md)\n- [old](old.md)\n")
     (dst / "old.md").write_text("old")
     (dst / "MEMORY.md").write_text("- [old](old.md)\n")
-    DiskOps(NoGit()).merge_memory(src, dst)
+    DiskOps(FakeGit.forbidden()).merge_memory(src, dst)
     assert tree(tmp_path) == {
         "dst": None,
         "dst/MEMORY.md": "- [old](old.md)\n- [new](new.md)\n",
@@ -412,7 +390,7 @@ def test_merge_memory_drops_a_source_file_identical_to_the_target(tmp_path):
     dst.mkdir()
     (src / "same.md").write_text("same")
     (dst / "same.md").write_text("same")
-    DiskOps(NoGit()).merge_memory(src, dst)
+    DiskOps(FakeGit.forbidden()).merge_memory(src, dst)
     assert tree(tmp_path) == {"dst": None, "dst/same.md": "same"}
 
 
@@ -423,7 +401,7 @@ def test_merge_memory_refuses_to_overwrite_an_existing_file_with_different_conte
     (src / "a.md").write_text("mine")
     (dst / "a.md").write_text("theirs")
     with pytest.raises(FileExistsError, match="memory conflict"):
-        DiskOps(NoGit()).merge_memory(src, dst)
+        DiskOps(FakeGit.forbidden()).merge_memory(src, dst)
     assert tree(tmp_path) == {"src": None, "src/a.md": "mine", "dst": None, "dst/a.md": "theirs"}
 
 
@@ -431,7 +409,7 @@ def test_merge_memory_creates_the_target_index_when_only_the_source_has_one(tmp_
     src, dst = tmp_path / "src", tmp_path / "dst"
     src.mkdir()
     (src / "MEMORY.md").write_text("- a\n")
-    DiskOps(NoGit()).merge_memory(src, dst)
+    DiskOps(FakeGit.forbidden()).merge_memory(src, dst)
     assert tree(tmp_path) == {"dst": None, "dst/MEMORY.md": "- a\n"}
 
 
@@ -441,14 +419,14 @@ def test_merge_memory_keeps_the_target_index_when_the_source_has_none(tmp_path):
     dst.mkdir()
     (src / "n.md").write_text("n")
     (dst / "MEMORY.md").write_text("- keep\n")
-    DiskOps(NoGit()).merge_memory(src, dst)
+    DiskOps(FakeGit.forbidden()).merge_memory(src, dst)
     assert tree(tmp_path) == {"dst": None, "dst/MEMORY.md": "- keep\n", "dst/n.md": "n"}
 
 
 def test_merge_memory_of_an_empty_source_creates_the_target_and_removes_the_source(tmp_path):
     src = tmp_path / "src"
     src.mkdir()
-    DiskOps(NoGit()).merge_memory(src, tmp_path / "dst")
+    DiskOps(FakeGit.forbidden()).merge_memory(src, tmp_path / "dst")
     assert tree(tmp_path) == {"dst": None}
 
 
@@ -465,7 +443,7 @@ def test_merge_project_moves_transcripts_and_merges_memory_then_removes_the_sour
     (src / "memory" / "m.md").write_text("m")
     (src / "memory" / "MEMORY.md").write_text("- m\n")
     (dst / "memory" / "MEMORY.md").write_text("- x\n")
-    DiskOps(NoGit()).merge_project(src, dst)
+    DiskOps(FakeGit.forbidden()).merge_project(src, dst)
     assert tree(tmp_path) == {
         "dst": None,
         "dst/memory": None,
@@ -481,7 +459,7 @@ def test_merge_project_creates_the_target_when_it_does_not_exist(tmp_path):
     src = tmp_path / "src"
     src.mkdir()
     (src / "s.jsonl").write_text("t")
-    DiskOps(NoGit()).merge_project(src, tmp_path / "dst")
+    DiskOps(FakeGit.forbidden()).merge_project(src, tmp_path / "dst")
     assert tree(tmp_path) == {"dst": None, "dst/s.jsonl": "t"}
 
 
@@ -492,7 +470,7 @@ def test_merge_project_refuses_a_transcript_that_already_exists_in_the_target(tm
     (src / "s.jsonl").write_text("mine")
     (dst / "s.jsonl").write_text("theirs")
     with pytest.raises(FileExistsError):
-        DiskOps(NoGit()).merge_project(src, dst)
+        DiskOps(FakeGit.forbidden()).merge_project(src, dst)
     assert tree(tmp_path) == {
         "src": None,
         "src/s.jsonl": "mine",
@@ -508,7 +486,7 @@ def test_merge_project_refuses_even_an_identical_transcript(tmp_path):
     (src / "s.jsonl").write_text("same")
     (dst / "s.jsonl").write_text("same")
     with pytest.raises(FileExistsError):
-        DiskOps(NoGit()).merge_project(src, dst)
+        DiskOps(FakeGit.forbidden()).merge_project(src, dst)
 
 
 def test_merge_project_propagates_a_memory_conflict(tmp_path):
@@ -518,7 +496,7 @@ def test_merge_project_propagates_a_memory_conflict(tmp_path):
     (src / "memory" / "a.md").write_text("mine")
     (dst / "memory" / "a.md").write_text("theirs")
     with pytest.raises(FileExistsError, match="memory conflict"):
-        DiskOps(NoGit()).merge_project(src, dst)
+        DiskOps(FakeGit.forbidden()).merge_project(src, dst)
 
 
 # --------------------------------------------------- DiskOps.move_session
@@ -530,7 +508,7 @@ def test_move_session_moves_the_transcript_and_its_directory(tmp_path):
     (src / "abc" / "x").write_text("x")
     (src / "abc.jsonl").write_text("t")
     (src / "other.jsonl").write_text("o")
-    DiskOps(NoGit()).move_session("abc", src, dst)
+    DiskOps(FakeGit.forbidden()).move_session("abc", src, dst)
     assert tree(tmp_path) == {
         "src": None,
         "src/other.jsonl": "o",
@@ -545,14 +523,14 @@ def test_move_session_with_only_a_transcript_moves_just_that(tmp_path):
     src, dst = tmp_path / "src", tmp_path / "dst"
     src.mkdir()
     (src / "abc.jsonl").write_text("t")
-    DiskOps(NoGit()).move_session("abc", src, dst)
+    DiskOps(FakeGit.forbidden()).move_session("abc", src, dst)
     assert tree(tmp_path) == {"src": None, "dst": None, "dst/abc.jsonl": "t"}
 
 
 def test_move_session_with_nothing_to_move_only_creates_the_target(tmp_path):
     src = tmp_path / "src"
     src.mkdir()
-    DiskOps(NoGit()).move_session("abc", src, tmp_path / "dst")
+    DiskOps(FakeGit.forbidden()).move_session("abc", src, tmp_path / "dst")
     assert tree(tmp_path) == {"src": None, "dst": None}
 
 
@@ -563,7 +541,7 @@ def test_move_session_refuses_to_overwrite_a_transcript_in_the_target(tmp_path):
     (src / "abc.jsonl").write_text("mine")
     (dst / "abc.jsonl").write_text("theirs")
     with pytest.raises(FileExistsError):
-        DiskOps(NoGit()).move_session("abc", src, dst)
+        DiskOps(FakeGit.forbidden()).move_session("abc", src, dst)
     assert tree(tmp_path) == {
         "src": None,
         "src/abc.jsonl": "mine",
@@ -576,14 +554,17 @@ def test_move_session_refuses_to_overwrite_a_transcript_in_the_target(tmp_path):
 
 
 def test_rewrite_history_of_a_missing_file_is_zero_and_creates_nothing(tmp_path):
-    assert DiskOps(NoGit()).rewrite_history(tmp_path / "history.jsonl", {"/a": "/b"}, {}) == 0
+    assert (
+        DiskOps(FakeGit.forbidden()).rewrite_history(tmp_path / "history.jsonl", {"/a": "/b"}, {})
+        == 0
+    )
     assert tree(tmp_path) == {}
 
 
 def test_rewrite_history_rewrites_the_file_in_place(tmp_path):
     file = tmp_path / "history.jsonl"
     file.write_text("\n".join(jsonl({"project": "/a/x"}, {"project": "/z"})))
-    assert DiskOps(NoGit()).rewrite_history(file, {"/a": "/b"}, {}) == 1
+    assert DiskOps(FakeGit.forbidden()).rewrite_history(file, {"/a": "/b"}, {}) == 1
     assert tree(tmp_path) == {"history.jsonl": '{"project":"/b"}\n{"project": "/z"}\n'}
 
 
@@ -591,7 +572,7 @@ def test_rewrite_history_without_matches_does_not_touch_the_file(tmp_path):
     file = tmp_path / "history.jsonl"
     original = '{"project": "/z"}'  # no trailing newline, odd spacing: must survive
     file.write_text(original)
-    assert DiskOps(NoGit()).rewrite_history(file, {"/a": "/b"}, {}) == 0
+    assert DiskOps(FakeGit.forbidden()).rewrite_history(file, {"/a": "/b"}, {}) == 0
     assert tree(tmp_path) == {"history.jsonl": original}
 
 
@@ -630,12 +611,12 @@ def test_symlink_updates_does_not_follow_the_link(tmp_path):
 def test_repoint_symlinks_replaces_links_and_counts_them(tmp_path):
     (tmp_path / "a").symlink_to("/src/old/x")
     (tmp_path / "b").symlink_to("/other")
-    assert DiskOps(NoGit()).repoint_symlinks(tmp_path, {"/src/old": "/src/new"}) == 1
+    assert DiskOps(FakeGit.forbidden()).repoint_symlinks(tmp_path, {"/src/old": "/src/new"}) == 1
     assert tree(tmp_path) == {"a": "-> /src/new/x", "b": "-> /other"}
 
 
 def test_repoint_symlinks_of_a_missing_directory_is_zero(tmp_path):
-    assert DiskOps(NoGit()).repoint_symlinks(tmp_path / "nope", {"/a": "/b"}) == 0
+    assert DiskOps(FakeGit.forbidden()).repoint_symlinks(tmp_path / "nope", {"/a": "/b"}) == 0
 
 
 # ------------------------------------------------------ sessions dir
@@ -720,7 +701,7 @@ def test_pid_alive_is_true_only_for_a_pid_the_process_table_lists(tmp_path):
 
 def test_move_dir_that_already_happened_is_a_no_op(tmp_path):
     (tmp_path / "dst").mkdir()
-    DiskOps(FakeGit({})).move_dir(tmp_path / "src", tmp_path / "dst")
+    DiskOps(FakeGit.expecting({})).move_dir(tmp_path / "src", tmp_path / "dst")
     assert sorted(p.name for p in tmp_path.iterdir()) == ["dst"]
 
 
@@ -744,14 +725,14 @@ def test_move_dir_refusal_names_the_destination(tmp_path):
     (tmp_path / "src").mkdir()
     (tmp_path / "dst").mkdir()
     with pytest.raises(FileExistsError) as excinfo:
-        DiskOps(NoGit()).move_dir(tmp_path / "src", tmp_path / "dst")
+        DiskOps(FakeGit.forbidden()).move_dir(tmp_path / "src", tmp_path / "dst")
     assert excinfo.value.args == (tmp_path / "dst",)
 
 
 def test_move_dir_into_an_existing_parent_works(tmp_path):
     (tmp_path / "src").mkdir()
     (tmp_path / "parent").mkdir()
-    DiskOps(NoGit()).move_dir(tmp_path / "src", tmp_path / "parent" / "dst")
+    DiskOps(FakeGit.forbidden()).move_dir(tmp_path / "src", tmp_path / "parent" / "dst")
     assert tree(tmp_path) == {"parent": None, "parent/dst": None}
 
 
@@ -759,7 +740,7 @@ def test_merge_memory_creates_a_target_whose_parent_does_not_exist(tmp_path):
     src = tmp_path / "src"
     src.mkdir()
     (src / "a.md").write_text("a")
-    DiskOps(NoGit()).merge_memory(src, tmp_path / "x" / "y" / "memory")
+    DiskOps(FakeGit.forbidden()).merge_memory(src, tmp_path / "x" / "y" / "memory")
     assert tree(tmp_path) == {"x": None, "x/y": None, "x/y/memory": None, "x/y/memory/a.md": "a"}
 
 
@@ -771,7 +752,7 @@ def test_merge_memory_moves_files_after_an_identical_one_and_after_the_index(tmp
     (src / "a-same.md").write_text("same")
     (src / "notes.md").write_text("notes")
     (dst / "a-same.md").write_text("same")
-    DiskOps(NoGit()).merge_memory(src, dst)
+    DiskOps(FakeGit.forbidden()).merge_memory(src, dst)
     assert tree(tmp_path) == {
         "dst": None,
         "dst/MEMORY.md": "- [n](notes.md)\n",
@@ -787,14 +768,14 @@ def test_merge_memory_conflict_names_the_target_file(tmp_path):
     (src / "a.md").write_text("mine")
     (dst / "a.md").write_text("theirs")
     with pytest.raises(FileExistsError, match=f"^{re.escape(f'memory conflict: {dst / "a.md"}')}$"):
-        DiskOps(NoGit()).merge_memory(src, dst)
+        DiskOps(FakeGit.forbidden()).merge_memory(src, dst)
 
 
 def test_merge_project_creates_a_target_whose_parent_does_not_exist(tmp_path):
     src = tmp_path / "src"
     src.mkdir()
     (src / "s.jsonl").write_text("t")
-    DiskOps(NoGit()).merge_project(src, tmp_path / "x" / "y" / "dst")
+    DiskOps(FakeGit.forbidden()).merge_project(src, tmp_path / "x" / "y" / "dst")
     assert tree(tmp_path) == {"x": None, "x/y": None, "x/y/dst": None, "x/y/dst/s.jsonl": "t"}
 
 
@@ -805,7 +786,7 @@ def test_merge_project_refusal_names_the_existing_target_file(tmp_path):
     (src / "s.jsonl").write_text("mine")
     (dst / "s.jsonl").write_text("theirs")
     with pytest.raises(FileExistsError) as excinfo:
-        DiskOps(NoGit()).merge_project(src, dst)
+        DiskOps(FakeGit.forbidden()).merge_project(src, dst)
     assert excinfo.value.args == (dst / "s.jsonl",)
 
 
@@ -813,7 +794,7 @@ def test_move_session_creates_a_target_whose_parent_does_not_exist(tmp_path):
     src = tmp_path / "src"
     src.mkdir()
     (src / "abc.jsonl").write_text("t")
-    DiskOps(NoGit()).move_session("abc", src, tmp_path / "x" / "dst")
+    DiskOps(FakeGit.forbidden()).move_session("abc", src, tmp_path / "x" / "dst")
     assert tree(tmp_path) == {"src": None, "x": None, "x/dst": None, "x/dst/abc.jsonl": "t"}
 
 
@@ -823,7 +804,7 @@ def test_move_session_into_an_existing_target_dir_keeps_what_is_there(tmp_path):
     dst.mkdir()
     (src / "abc.jsonl").write_text("t")
     (dst / "other.jsonl").write_text("o")
-    DiskOps(NoGit()).move_session("abc", src, dst)
+    DiskOps(FakeGit.forbidden()).move_session("abc", src, dst)
     assert tree(tmp_path) == {
         "src": None,
         "dst": None,
@@ -836,7 +817,7 @@ def test_move_session_moves_the_directory_when_the_transcript_is_absent(tmp_path
     src, dst = tmp_path / "src", tmp_path / "dst"
     (src / "abc").mkdir(parents=True)
     (src / "abc" / "x").write_text("x")
-    DiskOps(NoGit()).move_session("abc", src, dst)
+    DiskOps(FakeGit.forbidden()).move_session("abc", src, dst)
     assert tree(tmp_path) == {"src": None, "dst": None, "dst/abc": None, "dst/abc/x": "x"}
 
 
@@ -845,14 +826,14 @@ def test_move_session_refusal_names_the_existing_target_entry(tmp_path):
     (src / "abc").mkdir(parents=True)
     (dst / "abc").mkdir(parents=True)
     with pytest.raises(FileExistsError) as excinfo:
-        DiskOps(NoGit()).move_session("abc", src, dst)
+        DiskOps(FakeGit.forbidden()).move_session("abc", src, dst)
     assert excinfo.value.args == (dst / "abc",)
 
 
 def test_rewrite_history_applies_an_exact_only_mapping(tmp_path):
     file = tmp_path / "history.jsonl"
     file.write_text("\n".join(jsonl({"project": "/p"}, {"project": "/p/sub"})))
-    assert DiskOps(NoGit()).rewrite_history(file, {}, {"/p": "/g"}) == 1
+    assert DiskOps(FakeGit.forbidden()).rewrite_history(file, {}, {"/p": "/g"}) == 1
     assert tree(tmp_path) == {"history.jsonl": '{"project":"/g"}\n{"project": "/p/sub"}\n'}
 
 
@@ -861,14 +842,14 @@ def test_rewrite_history_writes_non_ascii_text_back_as_raw_utf8(tmp_path):
     file.write_text(
         json.dumps({"project": "/a/x", "display": "grüß"}, ensure_ascii=False), encoding="utf-8"
     )
-    assert DiskOps(NoGit()).rewrite_history(file, {"/a": "/b"}, {}) == 1
+    assert DiskOps(FakeGit.forbidden()).rewrite_history(file, {"/a": "/b"}, {}) == 1
     assert file.read_bytes() == '{"project":"/b","display":"grüß"}\n'.encode()
 
 
 def test_repoint_symlinks_counts_every_repointed_link(tmp_path):
     (tmp_path / "a").symlink_to("/src/old/x")
     (tmp_path / "b").symlink_to("/src/old/y")
-    assert DiskOps(NoGit()).repoint_symlinks(tmp_path, {"/src/old": "/src/new"}) == 2
+    assert DiskOps(FakeGit.forbidden()).repoint_symlinks(tmp_path, {"/src/old": "/src/new"}) == 2
     assert tree(tmp_path) == {"a": "-> /src/new/x", "b": "-> /src/new/y"}
 
 
@@ -922,34 +903,20 @@ def test_process_cwds_goes_on_after_an_unreadable_entry_that_sorts_first(tmp_pat
 LOCKED = done(128, stderr="fatal: Unable to create '/w/.git/index.lock': File exists.\n")
 
 
-class ScriptedGit:
-    """Strict: returns its results in order and fails on a call beyond them."""
-
-    def __init__(self, *results):
-        self.results = list(results)
-        self.calls = []
-
-    def __call__(self, cwd, args):
-        self.calls.append((Path(cwd), tuple(args)))
-        if not self.results:
-            raise AssertionError(f"unexpected git call: {args}")
-        return self.results.pop(0)
-
-
 def test_run_git_retrying_returns_a_success_without_sleeping():
-    git, naps = ScriptedGit(done()), []
+    git, naps = FakeGit.scripted(done()), []
     assert run_git_retrying(git, naps.append, Path("/w"), ["add"]) == done()
-    assert (git.calls, naps) == ([(Path("/w"), ("add",))], [])
+    assert (git.calls, naps) == ([(Path("/w"), ["add"])], [])
 
 
 def test_run_git_retrying_retries_while_the_index_is_locked_and_then_succeeds():
-    git, naps = ScriptedGit(LOCKED, LOCKED, done(0, "ok")), []
+    git, naps = FakeGit.scripted(LOCKED, LOCKED, done(0, "ok")), []
     assert run_git_retrying(git, naps.append, Path("/w"), ["add"]) == done(0, "ok")
     assert (len(git.calls), naps) == (3, [0.1, 0.2])
 
 
 def test_run_git_retrying_gives_up_after_five_attempts_with_the_last_failure():
-    git, naps = ScriptedGit(*[LOCKED] * 5), []
+    git, naps = FakeGit.scripted(*[LOCKED] * 5), []
     assert run_git_retrying(git, naps.append, Path("/w"), ["add"]) == LOCKED
     assert (len(git.calls), naps) == (5, [0.1, 0.2, 0.4, 0.8])
 
@@ -964,7 +931,7 @@ def test_run_git_retrying_gives_up_after_five_attempts_with_the_last_failure():
 )
 def test_run_git_retrying_does_not_retry_other_failures(stderr):
     failure = done(128, stderr=stderr)
-    git, naps = ScriptedGit(failure), []
+    git, naps = FakeGit.scripted(failure), []
     assert run_git_retrying(git, naps.append, Path("/w"), ["add"]) == failure
     assert (len(git.calls), naps) == (1, [])
 
@@ -973,16 +940,16 @@ def test_run_git_retrying_does_not_retry_other_failures(stderr):
 
 
 def test_commit_paths_adds_then_commits_with_a_pathspec():
-    git = ScriptedGit(done(), done())
+    git = FakeGit.scripted(done(), done())
     assert commit_paths(git, lambda _: None, Path("/w"), ["items/g/a.md"], "chore(g/a): x") == ""
     assert git.calls == [
-        (Path("/w"), ("add", "--", "items/g/a.md")),
-        (Path("/w"), ("commit", "-m", "chore(g/a): x", "--", "items/g/a.md")),
+        (Path("/w"), ["add", "--", "items/g/a.md"]),
+        (Path("/w"), ["commit", "-m", "chore(g/a): x", "--", "items/g/a.md"]),
     ]
 
 
 def test_commit_paths_retries_a_locked_commit_and_reports_a_hard_failure():
-    git = ScriptedGit(LOCKED, done(), done(1, "On branch main\n", "nothing to commit\n"))
+    git = FakeGit.scripted(LOCKED, done(), done(1, "On branch main\n", "nothing to commit\n"))
     naps = []
     assert commit_paths(git, naps.append, Path("/w"), ["p"], "h") == (
         "git commit failed:\nOn branch main\nnothing to commit"
@@ -991,7 +958,7 @@ def test_commit_paths_retries_a_locked_commit_and_reports_a_hard_failure():
 
 
 def test_commit_paths_stops_at_a_failed_add():
-    git = ScriptedGit(done(128, stderr="fatal: not a git repository\n"))
+    git = FakeGit.scripted(done(128, stderr="fatal: not a git repository\n"))
     assert commit_paths(git, lambda _: None, Path("/w"), ["p"], "h") == (
         "git add failed:\nfatal: not a git repository"
     )
@@ -1025,7 +992,7 @@ def test_write_atomic_keeps_the_old_file_and_cleans_up_when_the_replace_fails(
 
 def test_run_git_retrying_returns_a_success_that_mentions_the_lock_without_retrying():
     success = done(0, stderr="hint: removed stale index.lock: File exists\n")
-    git, naps = ScriptedGit(success), []
+    git, naps = FakeGit.scripted(success), []
     assert run_git_retrying(git, naps.append, Path("/w"), ["add"]) == success
     assert (len(git.calls), naps) == (1, [])
 
@@ -1201,7 +1168,7 @@ def test_backup_archive_without_a_state_dir_holds_only_the_bundle(data_repo, tmp
 def _failing_git(fail_step):
     seen, homes = [], []
 
-    def git(cwd, args):
+    def answer(cwd, args):
         # The bundle is built next to the target, so the final rename stays on one filesystem.
         seen.append((cwd, args[:2], args[3:]))
         homes.append(Path(args[2]).parent.parent)
@@ -1210,6 +1177,7 @@ def _failing_git(fail_step):
         failed = args[1] == fail_step
         return done(returncode=128 if failed else 0, stderr="fatal: nope\n")
 
+    git = FakeGit(answer)
     git.homes = homes
     return git, seen
 
@@ -1299,7 +1267,7 @@ def _status(path, text):
 
 
 def _fake(*pairs):
-    return FakeGit(dict(pairs))
+    return FakeGit.expecting(dict(pairs))
 
 
 def test_make_git_passes_its_timeout_to_subprocess(monkeypatch):
@@ -1325,12 +1293,12 @@ def test_make_git_turns_a_timeout_into_a_git_error_naming_the_command_and_folder
 
 
 def test_git_checked_returns_the_result_of_a_successful_call():
-    git = FakeGit({(Path("/r"), ("status",)): done(0, stdout="clean\n")})
+    git = FakeGit.expecting({(Path("/r"), ("status",)): done(0, stdout="clean\n")})
     assert git_checked(git, Path("/r"), ["status"]).stdout == "clean\n"
 
 
 def test_git_checked_names_the_subcommand_or_the_given_name_and_git_complaint():
-    git = FakeGit({(Path("/r"), ("worktree", "list")): done(1, stderr="boom\n")})
+    git = FakeGit.expecting({(Path("/r"), ("worktree", "list")): done(1, stderr="boom\n")})
     with pytest.raises(GitError) as exc:
         git_checked(git, Path("/r"), ["worktree", "list"])
     assert str(exc.value) == f"git worktree failed in {Path('/r')}: boom"
@@ -1399,7 +1367,7 @@ def test_drift_probe_gives_no_signal_without_a_checkout_or_a_branch(tmp_path):
         _fake(_verify(group, "gone", 1), _verify(group, "main", 1), _verify(group, "master", 1))
     )
     assert [
-        DriftProbe(NoGit()).facts(group, "missing@x", DRIFT_DAY),
+        DriftProbe(FakeGit.forbidden()).facts(group, "missing@x", DRIFT_DAY),
         probe.facts(group, "app@gone", DRIFT_DAY),
         probe.facts(group, "app", DRIFT_DAY),
     ] == [None, None, None]
@@ -1414,18 +1382,17 @@ def test_drift_probe_gives_no_signal_when_git_log_fails(tmp_path):
 @pytest.mark.parametrize("error", [GitError("git timed out"), FileNotFoundError("git")])
 def test_drift_probe_stops_asking_git_after_a_timeout_or_os_error(tmp_path, error):
     group = _drift_group(tmp_path)
-    calls = []
 
-    def git(cwd, args):
-        calls.append(args)
+    def fail(cwd, args):
         raise error
 
+    git = FakeGit(fail)
     probe = DriftProbe(git)
     assert [probe.facts(group, "app@a", DRIFT_DAY), probe.facts(group, "app@b", DRIFT_DAY)] == [
         None,
         None,
     ]
-    assert len(calls) == 1
+    assert len(git.calls) == 1
     assert probe.calls == 1
 
 

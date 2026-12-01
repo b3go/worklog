@@ -9,32 +9,37 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from conftest import ado_config, native, set_home, write_item
-from test_cli import (
+from conftest import (
+    BOUNDARY,
     DIGEST_NOW,
+    SESSION_START,
     SID,
     TS,
-    _fake_git,
-    _link,
-    _ok,
-    _RoutedAdo,
-    _stop_event,
-    _tool_record,
-    _tsv,
-    env,
+    RoutedSession,
+    ado_config,
+    branch_record,
+    done,
+    drift_git,
+    drift_marker,
+    drift_setup,
+    fake_git,
+    link_line,
+    native,
     run,
+    set_home,
+    stop_event,
     stop_hook,
+    tool_record,
+    tsv,
+    write_item,
     write_layout,
 )
-from test_cli_drift import BOUNDARY, SESSION_START, DriftGit, _marker, _record, _setup
 
 from worklog import cli
 from worklog.auth import BasicSession
 from worklog.config import config_path, load_config, render_config
 from worklog.env import configured_session
 from worklog.system import read_optional
-
-__all__ = ["env"]  # fixture used by name
 
 
 def toml(path) -> str:
@@ -187,7 +192,7 @@ NO_HOLD = "[stop]\nhold = false\n"
 def test_stop_without_holds_lets_an_unattached_working_session_end_but_keeps_the_ledger(env):
     write_layout(env)
     _configure(env, NO_HOLD)
-    assert stop_hook(env, _stop_event(env)) == (0, "")
+    assert stop_hook(env, stop_event(env)) == (0, "")
     assert not (env.worklog_dir / ".state" / "reminded").exists()
     assert (env.worklog_dir / ".state" / "ledger.jsonl").exists()
 
@@ -195,25 +200,25 @@ def test_stop_without_holds_lets_an_unattached_working_session_end_but_keeps_the
 def test_stop_with_holds_on_in_the_file_holds_as_before(env):
     write_layout(env)
     _configure(env, "[stop]\nhold = true\n")
-    assert json.loads(stop_hook(env, _stop_event(env))[1])["decision"] == "block"
+    assert json.loads(stop_hook(env, stop_event(env))[1])["decision"] == "block"
 
 
 def test_stop_without_holds_still_auto_attaches(env):
     write_layout(env)
     _configure(env, NO_HOLD)
     write_item(env.items_dir, "kube", extra="repos: [app-manifests@feat/x]\n")
-    _fake_git(env, _ok(), _ok())
-    record = _tool_record(1, cwd="/s/gitops/worktrees/app-manifests--x", gitBranch="feat/x")
-    code, out = stop_hook(env, _stop_event(env, 20, record))
-    assert (code, "systemMessage" in json.loads(out), _tsv(env)) == (0, True, _link(SID))
+    fake_git(env, done(), done())
+    record = tool_record(1, cwd="/s/gitops/worktrees/app-manifests--x", gitBranch="feat/x")
+    code, out = stop_hook(env, stop_event(env, 20, record))
+    assert (code, "systemMessage" in json.loads(out), tsv(env)) == (0, True, link_line(SID))
 
 
 def test_stop_without_holds_never_holds_for_drift_nor_asks_git(env):
-    git = DriftGit(stamps=(BOUNDARY + 5, SESSION_START + 60))
-    _setup(env, git)
+    git = drift_git(stamps=(BOUNDARY + 5, SESSION_START + 60))
+    drift_setup(env, git)
     _configure(env, NO_HOLD)
-    assert stop_hook(env, _stop_event(env, 3, _record())) == (0, "")
-    assert (git.calls, _marker(env).exists()) == ([], False)
+    assert stop_hook(env, stop_event(env, 3, branch_record())) == (0, "")
+    assert (git.calls, drift_marker(env).exists()) == ([], False)
 
 
 # ----------------------------------------------------------- detect, WIP
@@ -223,13 +228,13 @@ def test_stop_auto_attaches_on_a_creation_the_configured_patterns_detect(env):
     write_layout(env)
     _configure(env, '[detect]\ncreated_pr = ["/pull/(\\\\d+)"]\ncreated_pr_command = "gh pr"\n')
     write_item(env.items_dir, "kube", extra="prs: [12]\n")
-    _fake_git(env, _ok(), _ok())
+    fake_git(env, done(), done())
     use = {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "gh pr create"}}
     result = {"type": "tool_result", "tool_use_id": "t1", "content": "https://x/pull/12"}
     call = {"type": "assistant", "timestamp": TS, "message": {"content": [use]}}
     answer = {"type": "user", "timestamp": TS, "message": {"content": [result]}}
-    stop_hook(env, _stop_event(env, 20, call, answer))
-    assert _tsv(env) == _link(SID)
+    stop_hook(env, stop_event(env, 20, call, answer))
+    assert tsv(env) == link_line(SID)
 
 
 def test_session_start_warns_above_the_configured_wip_limit(env):
@@ -268,7 +273,7 @@ def _tracker_env(env, session):
 
 def test_check_asks_the_configured_tracker_and_judges_by_its_finished_states(env):
     url = "https://ado.example.com/Coll/_apis"
-    session = _RoutedAdo(
+    session = RoutedSession(
         {
             f"{url}/wit/workitems": (
                 200,

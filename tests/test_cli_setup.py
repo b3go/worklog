@@ -5,20 +5,27 @@ import os
 import stat
 import subprocess
 from dataclasses import replace
-from types import SimpleNamespace
 
 import pytest
-from conftest import set_home, write_item
-from test_cli import GIT, NEEDS_GIT, Env, env, isolate_git, run, write_layout
-from test_trackers import FakeResponse, FakeSession
+from conftest import (
+    GIT,
+    NEEDS_GIT,
+    FakeGit,
+    FakeResponse,
+    FakeSession,
+    done,
+    isolate_git,
+    run,
+    set_home,
+    write_item,
+    write_layout,
+)
 
 from worklog import setup_cmds
 from worklog.config import CommandAuth, Config, EnvAuth, Tracker, load_config
-from worklog.env import git_runner
+from worklog.env import Env, git_runner
 from worklog.setup import PRE_COMMIT_HOOK, claude_hooks_snippet
 from worklog.system import read_optional
-
-__all__ = ["env"]  # fixture used by name
 
 WIRED = json.dumps(
     {
@@ -160,20 +167,17 @@ def test_init_reports_a_failed_commit_and_exits_1(fresh, monkeypatch):
 
     def no_commit(cwd, args):
         if args[0] == "commit":
-            return SimpleNamespace(returncode=1, stdout="", stderr="no identity\n")
+            return done(1, stderr="no identity\n")
         return git(cwd, args)
 
-    fresh.git = lambda: no_commit
+    fresh.git = lambda: FakeGit(no_commit)
     code, out = run(fresh, "init")
     assert (code, out.splitlines()[-2:]) == (1, ["git commit failed:", "no identity"])
     assert not (fresh.home / "cfg").exists()
 
 
 def test_init_reports_a_failing_git_init_and_exits_2(fresh):
-    def broken(cwd, args):
-        return SimpleNamespace(returncode=128, stdout="", stderr="fatal: nope\n")
-
-    fresh.git = lambda: broken
+    fresh.git = lambda: FakeGit(lambda cwd, args: done(128, stderr="fatal: nope\n"))
     message = f"error: git init failed in {fresh.worklog_dir}: fatal: nope\n"
     assert run(fresh, "init") == (2, message)
 
@@ -480,7 +484,7 @@ def test_doctor_fails_on_a_data_dir_without_items_and_skips_its_git_checks(env, 
 def test_doctor_fails_on_a_data_dir_that_is_no_git_repo(env, monkeypatch):
     monkeypatch.setattr(setup_cmds, "cli_version", lambda: "1.2.3")
     env.which = lambda name: "/bin/worklog"
-    env.git = lambda: lambda cwd, args: SimpleNamespace(returncode=128, stdout="", stderr="no")
+    env.git = lambda: FakeGit(lambda cwd, args: done(128, stderr="no"))
     code, out = run(env, "doctor")
     assert (code, out.splitlines()[2:4]) == (
         2,
@@ -493,7 +497,7 @@ def test_doctor_fails_on_a_data_dir_that_is_no_git_repo(env, monkeypatch):
 
 def test_doctor_reports_a_broken_layout_file(env, monkeypatch):
     monkeypatch.setattr(setup_cmds, "cli_version", lambda: "1.2.3")
-    env.git = lambda: lambda cwd, args: SimpleNamespace(returncode=128, stdout="", stderr="")
+    env.git = lambda: FakeGit(lambda cwd, args: done(128))
     (env.worklog_dir / "layout.yaml").write_text("root: relative\n")
     code, out = run(env, "doctor")
     assert code == 2
@@ -504,7 +508,7 @@ def test_doctor_reports_the_config_problem_and_skips_layout_and_trackers(env, mo
     monkeypatch.setattr(setup_cmds, "cli_version", lambda: "1.2.3")
     env.which = lambda name: "/bin/worklog"
     env.config_problem = "/c.toml: wip_limit: must be a whole number of at least 1"
-    env.git = lambda: lambda cwd, args: SimpleNamespace(returncode=128, stdout="", stderr="")
+    env.git = lambda: FakeGit(lambda cwd, args: done(128))
     env.tracker_session = lambda name: pytest.fail("no login expected")
     code, out = run(env, "doctor", "--online")
     assert (code, out.splitlines()[:4]) == (
@@ -575,7 +579,7 @@ def test_doctor_online_does_not_try_a_tracker_whose_prerequisites_are_missing(fr
 
 def test_doctor_lists_the_layout_files_groups_and_roots(env, monkeypatch):
     monkeypatch.setattr(setup_cmds, "cli_version", lambda: "1.2.3")
-    env.git = lambda: lambda cwd, args: SimpleNamespace(returncode=128, stdout="", stderr="")
+    env.git = lambda: FakeGit(lambda cwd, args: done(128))
     write_layout(env)
     assert f"ok: roots {env.home / 'src'}; groups: gitops, tooling" in run(env, "doctor")[1]
 
@@ -668,7 +672,7 @@ def test_init_without_data_uses_the_data_dir_the_config_names(fresh):
 
 def test_doctor_names_every_root_of_the_workspace(env, monkeypatch):
     monkeypatch.setattr(setup_cmds, "cli_version", lambda: "1.2.3")
-    env.git = lambda: lambda cwd, args: SimpleNamespace(returncode=128, stdout="", stderr="")
+    env.git = lambda: FakeGit(lambda cwd, args: done(128))
     env.config = replace(env.config, layout_file=None, roots=(env.home / "a", env.home / "b"))
     out = run(env, "doctor")[1]
     assert f"ok: roots {env.home / 'a'}, {env.home / 'b'}; groups: none listed" in out
@@ -676,7 +680,7 @@ def test_doctor_names_every_root_of_the_workspace(env, monkeypatch):
 
 def test_doctor_asks_the_path_for_a_login_command(env, monkeypatch):
     monkeypatch.setattr(setup_cmds, "cli_version", lambda: "1.2.3")
-    env.git = lambda: lambda cwd, args: SimpleNamespace(returncode=128, stdout="", stderr="")
+    env.git = lambda: FakeGit(lambda cwd, args: done(128))
     tracker = Tracker(
         "work", "azure-devops", "https://a.example/c", frozenset(), CommandAuth(("pass", "x"))
     )

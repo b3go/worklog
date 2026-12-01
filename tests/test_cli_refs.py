@@ -3,28 +3,26 @@
 import datetime as dt
 import json
 from dataclasses import replace
-from types import SimpleNamespace
 
-from conftest import write_item
-from test_cli import (
+from conftest import (
     SID,
     TS,
-    _fake_git,
-    _ok,
-    _stop_event,
-    env,
+    RoutedSession,
+    done,
+    fake_git,
+    forbid_git,
     hook,
     link,
     run,
+    stop_event,
     stop_hook,
+    write_item,
     write_layout,
 )
 
 from worklog.config import load_config
 from worklog.errors import WorklogError
 from worklog.system import read_optional
-
-__all__ = ["env"]  # fixture used by name
 
 GITHUB_CONFIG = """
 default_tracker = "gh"
@@ -51,21 +49,6 @@ def _configure(env, text=GITHUB_CONFIG):
     write_layout(env)
 
 
-class _Routed:
-    """Strict: answers each URL once from its table, fails on any other."""
-
-    def __init__(self, routes):
-        self.routes = dict(routes)
-        self.calls = []
-
-    def get(self, url, params, timeout):
-        self.calls.append(url)
-        if url not in self.routes:
-            raise AssertionError(f"unexpected request {url}")
-        status, payload = self.routes.pop(url)
-        return SimpleNamespace(status_code=status, json=lambda: payload)
-
-
 def _sessions(**by_tracker):
     opened = []
 
@@ -84,14 +67,14 @@ def _sessions(**by_tracker):
 
 def test_check_looks_up_github_issues_and_prs_and_ado_prs_each_in_its_tracker(env):
     _configure(env)
-    gh = _Routed(
+    gh = RoutedSession(
         {
             f"{API}/o/r/issues/3": (200, {"state": "closed", "state_reason": "completed"}),
             f"{API}/o/web/issues/4": (200, {"state": "closed", "state_reason": "not_planned"}),
             f"{API}/o/r/pulls/8": (200, {"state": "closed", "merged_at": "2026-11-20T10:00:00Z"}),
         }
     )
-    ado = _Routed({ADO_PR.format(19063): (200, {"status": "abandoned"})})
+    ado = RoutedSession({ADO_PR.format(19063): (200, {"status": "abandoned"})})
     factory, opened = _sessions(gh=gh, ado=ado)
     env.tracker_session = factory
     write_item(
@@ -122,7 +105,7 @@ def test_check_without_refs_logs_in_nowhere(env):
 def test_check_fails_on_the_first_tracker_error(env):
     _configure(env)
     write_item(env.items_dir, "app", extra="prs: ['gh:o/r#8', 'ado:1']\n")
-    factory, _ = _sessions(ado=WorklogError("ado down"), gh=_Routed({}))
+    factory, _ = _sessions(ado=WorklogError("ado down"), gh=RoutedSession({}))
     env.tracker_session = factory
     assert run(env, "check", "--days", "0") == (2, "error: ado down\n")
 
@@ -148,7 +131,7 @@ def test_digest_keeps_the_findings_of_a_tracker_that_answered_when_another_fails
     _configure(env)
     env.now = lambda: dt.datetime(2026, 11, 24, 6, 2)
     write_item(env.items_dir, "app", extra="prs: ['gh:o/r#8', 'ado:19063']\n")
-    gh = _Routed({f"{API}/o/r/pulls/8": (200, {"state": "closed", "merged_at": None})})
+    gh = RoutedSession({f"{API}/o/r/pulls/8": (200, {"state": "closed", "merged_at": None})})
     factory, _ = _sessions(ado=WorklogError("auth: environment variable PAT is not set"), gh=gh)
     env.tracker_session = factory
     code, out = run(env, "digest")
@@ -347,8 +330,8 @@ def test_check_matches_mentions_by_url_against_refs_of_the_default_tracker(env):
 def test_stop_auto_attaches_the_item_whose_pr_url_gh_pr_create_printed(env):
     _configure(env, WORK_CONFIG)
     write_item(env.items_dir, "app", extra=WORK_ITEM)
-    _fake_git(env, _ok(), _ok())
-    event = _stop_event(env, 20, *_bash("gh pr create --fill", f"{PR_URL}\n"))
+    fake_git(env, done(), done())
+    event = stop_event(env, 20, *_bash("gh pr create --fill", f"{PR_URL}\n"))
     assert "systemMessage" in json.loads(stop_hook(env, event)[1])
     assert (env.worklog_dir / "sessions.tsv").read_text(
         encoding="utf-8"
@@ -358,8 +341,8 @@ def test_stop_auto_attaches_the_item_whose_pr_url_gh_pr_create_printed(env):
 def test_stop_suggests_the_item_a_session_mentions_by_url(env):
     _configure(env, WORK_CONFIG)
     write_item(env.items_dir, "app", extra=WORK_ITEM)
-    env.git = lambda: (_ for _ in ()).throw(AssertionError("no commit expected"))
-    event = _stop_event(env, 20, _say(f"see {WI_URL}"))
+    forbid_git(env)
+    event = stop_event(env, 20, _say(f"see {WI_URL}"))
     reason = json.loads(stop_hook(env, event)[1])["reason"]
     assert reason.endswith("Candidates (shared work items, PRs or branches): gitops/app.")
 

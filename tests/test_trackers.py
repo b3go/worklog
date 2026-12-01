@@ -1,6 +1,7 @@
 import re
 
 import pytest
+from conftest import FakeResponse, FakeSession
 
 from worklog.config import GITHUB_AUTH, EnvAuth, Tracker
 from worklog.refs import Ref
@@ -12,29 +13,6 @@ from worklog.trackers.github import GitHub, api_url
 ADO = "https://ado.example.com/DefaultCollection"
 WORK_ITEMS_URL = f"{ADO}/_apis/wit/workitems"
 FINISHED = frozenset({"Development done", "Done", "Closed", "Removed"})
-
-
-class FakeResponse:
-    def __init__(self, status_code, payload):
-        self.status_code = status_code
-        self._payload = payload
-
-    def json(self):
-        return self._payload
-
-
-class FakeSession:
-    """Strict: answers queued responses in order and records every call."""
-
-    def __init__(self, *responses):
-        self.responses = list(responses)
-        self.calls = []
-
-    def get(self, url, params, timeout):
-        self.calls.append((url, params, timeout))
-        if not self.responses:
-            raise AssertionError("unexpected extra request")
-        return self.responses.pop(0)
 
 
 def _ado():

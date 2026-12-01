@@ -1,7 +1,6 @@
 from pathlib import Path
-from types import SimpleNamespace
 
-from conftest import layout_data, native
+from conftest import FakeGit, done, layout_data, native
 
 from worklog.encoding import project_dir_name
 from worklog.inventory import (
@@ -15,23 +14,9 @@ from worklog.layout import parse_layout
 from worklog.transcripts import SessionSummary
 
 
-def done(returncode=0, stdout=""):
-    return SimpleNamespace(returncode=returncode, stdout=stdout, stderr="")
-
-
-class FakeGit:
-    """Strict: raises on any (cwd, args) not listed, and records what ran."""
-
-    def __init__(self, expected):
-        self.expected = {(Path(c), tuple(a)): r for c, a, r in expected}
-        self.calls = []
-
-    def __call__(self, cwd, args):
-        key = (Path(cwd), tuple(args))
-        if key not in self.expected:
-            raise AssertionError(f"unexpected git call: {key}")
-        self.calls.append(key)
-        return self.expected[key]
+def _expecting(calls):
+    """A strict git runner for ``(cwd, args, result)`` triples."""
+    return FakeGit.expecting({(cwd, tuple(args)): result for cwd, args, result in calls})
 
 
 # ----------------------------------------------------------- project_groups
@@ -161,7 +146,7 @@ def _git(
                 done(stdout=track + "\n"),
             )
         )
-    return FakeGit(calls)
+    return _expecting(calls)
 
 
 def test_repo_state_of_a_clean_clone_with_upstream():
@@ -203,7 +188,7 @@ def test_repo_state_keeps_an_scp_style_remote_unchanged():
 
 
 def test_repo_state_reports_empty_fields_when_every_git_command_fails():
-    failing = FakeGit(
+    failing = _expecting(
         [
             (REPO, ["status", "--porcelain"], done(128, "junk")),
             (REPO, ["branch", "--show-current"], done(128, "junk")),
