@@ -28,6 +28,16 @@ To try a change against real data without touching the installed tool, run
 the checkout's code with `uv run --with-editable . worklog ...` or install
 it from the checkout: `uv tool install --force --from . worklog`.
 
+## Supported Python versions
+
+worklog follows [SPEC 0](https://scientific-python.org/specs/spec-0000/):
+it supports every CPython release from the last three years. A new release
+joins the test matrix when it comes out; the oldest is dropped three years
+after its own release by raising `requires-python`, the classifiers, ruff's
+`target-version` and the matrix together. Today that is 3.13 and later;
+3.13 drops in October 2027. CI tests the oldest and the newest supported
+version.
+
 ## CI
 
 GitHub Actions runs the same checks; each job's commands match the ones
