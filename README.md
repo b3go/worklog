@@ -114,7 +114,9 @@ that moved on since the item's snapshot.
   exactly one item. See [Hooks and sessions](docs/hooks.md).
 - **Hooks and plugin.** SessionStart briefs a new session; Stop keeps a
   ledger and, with `hold = true`, reminds a session that did real work
-  without an item. A Claude Code plugin can wire both. See
+  without an item. A Claude Code plugin can wire both. A Stop error never
+  fails a turn: it goes to `.state/hook-errors.log`, and the next
+  SessionStart and `worklog doctor` report it. See
   [Hooks and sessions](docs/hooks.md#wiring-the-hooks).
 - **Digest.** `worklog digest` looks up work items and PRs in the trackers
   once a day and writes the findings SessionStart shows. See
