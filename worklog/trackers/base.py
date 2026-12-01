@@ -6,6 +6,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Protocol
 
+from ..errors import WorklogError
 from ..refs import Ref
 
 OPEN = "open"
@@ -17,7 +18,7 @@ ABANDONED = "abandoned"
 TIMEOUT_SECONDS = 30
 
 
-class TrackerError(RuntimeError):
+class TrackerError(WorklogError):
     """A tracker answered with something other than what was asked for, or
     the login to it failed."""
 
@@ -72,7 +73,10 @@ def json_object(response: Response, what: str) -> dict:
     """The JSON object of a 200 ``response``; fails closed on anything else."""
     if response.status_code != 200:
         raise TrackerError(f"{what} lookup failed with HTTP {response.status_code}")
-    payload = response.json()
+    try:
+        payload = response.json()
+    except ValueError as exc:
+        raise TrackerError(f"{what} response is not JSON") from exc
     if not isinstance(payload, dict):
         raise TrackerError(f"{what} response is not a JSON object")
     return payload

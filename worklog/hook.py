@@ -7,6 +7,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from .defaults import CLI, NO_TRACKER
+from .errors import WorklogError
 from .items import (
     OPEN_STATUSES,
     WIP_LIMIT,
@@ -177,7 +178,7 @@ def build_context(
 ) -> str:
     """The text added to the session's context, ``""`` outside the roots."""
     if not isinstance(event.get("cwd"), str):
-        raise ValueError("hook input has no cwd string")
+        raise WorklogError("hook input has no cwd string")
     cwd = Path(event["cwd"])
     sid = str(event.get("session_id") or "unknown")
     if cwd == layout.root.parent:

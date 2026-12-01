@@ -6,12 +6,13 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from .defaults import CLI, DEFAULT_DATA_DIR
+from .errors import WorklogError
 
 DATA_ENV = "WORKLOG_DATA"
 ITEMS_DIR = "items"
 
 
-class DataDirError(ValueError):
+class DataDirError(WorklogError):
     """The worklog data directory is missing or is not a worklog."""
 
 

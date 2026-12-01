@@ -3,6 +3,7 @@ from dataclasses import replace
 import pytest
 from conftest import TODAY, ado_default, item_text, layout_data, native
 
+from worklog.errors import WorklogError
 from worklog.hook import (
     ATTACH_HINT,
     STOP_REMINDER,
@@ -78,7 +79,7 @@ def test_context_includes_remote_control_id_in_the_header():
 
 
 def test_context_refuses_input_without_a_cwd_and_names_a_missing_session_unknown():
-    with pytest.raises(ValueError, match=r"^hook input has no cwd string$"):
+    with pytest.raises(WorklogError, match=r"^hook input has no cwd string$"):
         context({})
     assert context({"cwd": str(native("/src/gitops")), "session_id": None}).splitlines()[0] == (
         "Worklog: session unknown."

@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from urllib.parse import urlsplit
 
 from .defaults import NO_TRACKER
+from .errors import WorklogError
 
 AZURE_DEVOPS = "azure-devops"
 GITHUB = "github"
@@ -40,7 +41,7 @@ _GITHUB_PATH = re.compile(r"([^/]+/[^/]+)/(issues|pull)/([0-9]+)(?:/.*)?")
 _GITHUB_KINDS = {"issues": WORK, "pull": PR}
 
 
-class RefError(ValueError):
+class RefError(WorklogError):
     """Text that is no reference, or one no configured tracker can resolve."""
 
 

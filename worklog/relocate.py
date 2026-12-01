@@ -14,13 +14,14 @@ from pathlib import Path
 from typing import Protocol
 
 from .encoding import project_dir_name
+from .errors import WorklogError
 from .layout import Group, Layout
 from .paths import remap_path
 
 MEMORY_INDEX = "MEMORY.md"
 
 
-class PlanError(ValueError):
+class PlanError(WorklogError):
     """The layout and the disk disagree; nothing was changed."""
 
 
@@ -337,7 +338,7 @@ def apply_plan(plan: Iterable[Action], ops: Ops, report: Callable[[str], None]) 
     for action in plan:
         try:
             report(_run(action, ops))
-        except (OSError, ValueError, RuntimeError) as exc:
+        except (OSError, WorklogError) as exc:
             report(f"FAILED    {describe(action)}: {exc}")
             return False
     return True

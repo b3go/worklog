@@ -17,6 +17,7 @@ from typing import Any
 from urllib.parse import urlencode
 
 from .config import CommandAuth, EnvAuth, FirstAuth, KeyringAuth, PythonAuth, Tracker
+from .errors import WorklogError
 from .refs import GITHUB
 from .trackers.base import HttpSession, TrackerError
 
@@ -130,7 +131,7 @@ def _first_token(auth: FirstAuth, io: AuthIO) -> str:
     for method in auth.methods:
         try:
             return token(method, io)
-        except (TrackerError, RuntimeError, OSError) as exc:
+        except (WorklogError, OSError) as exc:
             reasons.append(str(exc).removeprefix("auth: "))
     raise TrackerError(f"auth: {'; '.join(reasons)}")
 

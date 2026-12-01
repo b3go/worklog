@@ -173,7 +173,8 @@ def test_init_reports_a_failing_git_init_and_exits_2(fresh):
         return SimpleNamespace(returncode=128, stdout="", stderr="fatal: nope\n")
 
     fresh.git = lambda: broken
-    assert run(fresh, "init") == (2, "error: git init failed: fatal: nope\n")
+    message = f"error: git init failed in {fresh.worklog_dir}: fatal: nope\n"
+    assert run(fresh, "init") == (2, message)
 
 
 # ------------------------------------------------------------------ doctor

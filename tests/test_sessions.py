@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 from conftest import TODAY, item_text
 
+from worklog.errors import WorklogError
 from worklog.items import parse_item
 from worklog.sessions import (
     SessionLink,
@@ -59,7 +60,7 @@ def test_link_line_is_one_tab_separated_line():
 
 
 def test_link_line_refuses_a_field_that_would_break_the_file():
-    with pytest.raises(ValueError, match=r"cannot link 's 1' to 'gitops/kube': session id must"):
+    with pytest.raises(WorklogError, match=r"cannot link 's 1' to 'gitops/kube': session id must"):
         link_line("s 1", "gitops/kube", TODAY)
 
 
