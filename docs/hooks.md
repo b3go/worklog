@@ -43,6 +43,13 @@ to wire them, and the session ledger they keep.
   (see [Snapshot drift](items.md#snapshot-drift)) and holds the turn at most
   once per item.
 
+  Stop never fails a turn. An error (a transcript that cannot be read, a
+  layout file that does not parse, git failing during an auto-attach) lets the
+  turn end and is appended to `.state/hook-errors.log`, one line with the
+  time. The next SessionStart adds `Worklog: last Stop hook error: <line>` to
+  its context once per new error, and `worklog doctor` warns with the newest
+  line until the log is deleted.
+
   Both holds need `hold = true` under `[stop]` in the config. With holds off
   (the default), Stop still keeps the ledger and auto-attaches, but never
   holds a turn and never asks git about drift. Any error lets the turn end
@@ -156,6 +163,9 @@ this machine's sessions did, not the work streams.
   treated as a one-off, whatever the file says.
 - `.state/reminded/<session id>`: the Stop hook reminded this session;
   `<session id>--drift--<group>--<slug>` marks a drift hold for that item.
+- `.state/hook-errors.log`: one line per Stop hook error, `<date> <time>
+  <ErrorType>: <message>`, the newest 100 kept. `.state/hook-errors.seen`
+  holds the line SessionStart showed last.
 - `.state/digest.md`, `.state/digest.json`: the last `worklog digest` (see
   [Daily digest](digest-and-backup.md#daily-digest)).
 

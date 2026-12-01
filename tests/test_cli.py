@@ -1447,6 +1447,49 @@ def test_session_start_ends_with_the_digest_line_and_findings_of_the_attached_it
     ]
 
 
+def _write_error_log(env, *lines):
+    log = env.worklog_dir / ERROR_LOG
+    log.parent.mkdir(exist_ok=True)
+    log.write_text("".join(f"{line}\n" for line in lines))
+
+
+def _context(env):
+    _, out = hook(env, {"cwd": str(env.home / "src" / "gitops"), "session_id": "s1"})
+    return json.loads(out)["hookSpecificOutput"]["additionalContext"]
+
+
+def test_session_start_shows_the_last_stop_hook_error_once_then_a_newer_one(env):
+    write_layout(env)
+    first = "2026-11-24 10:30:05 OSError: disk full"
+    _write_error_log(env, "2026-11-23 08:00:00 OSError: old", first)
+    shown = f"Worklog: last Stop hook error: {first}"
+    assert _context(env).splitlines()[-1] == shown
+    assert shown not in _context(env)
+    second = "2026-11-24 11:00:00 LayoutError: gone"
+    _write_error_log(env, first, second)
+    assert _context(env).splitlines()[-1] == f"Worklog: last Stop hook error: {second}"
+
+
+def test_session_start_without_an_error_log_adds_nothing(env):
+    write_layout(env)
+    assert "Stop hook error" not in _context(env)
+    assert not (env.worklog_dir / ".state" / "hook-errors.seen").exists()
+
+
+def test_session_start_shows_the_error_even_when_it_cannot_remember_having_done_so(env):
+    write_layout(env)
+    _write_error_log(env, "2026-11-24 10:30:05 OSError: disk full")
+    (env.worklog_dir / ".state" / "hook-errors.seen").mkdir()
+    assert _context(env).splitlines()[-1].endswith("OSError: disk full")
+
+
+def test_session_start_outside_every_root_says_nothing_about_stop_errors(env):
+    write_layout(env)
+    _write_error_log(env, "2026-11-24 10:30:05 OSError: disk full")
+    _, out = hook(env, {"cwd": "/elsewhere", "session_id": "s1"})
+    assert out == ""
+
+
 def test_session_start_without_a_session_id_looks_up_no_remote_control_id(env):
     write_layout(env)
     (env.claude_dir / "sessions" / "1.json").write_text(
@@ -2502,8 +2545,6 @@ def test_stop_counts_no_tool_calls_without_a_transcript_path(env):
 @pytest.mark.parametrize(
     "event",
     [
-        "not json",
-        "[1]",
         json.dumps({"session_id": "../../etc/x", "cwd": "/"}),
         json.dumps({"session_id": 7}),
         json.dumps({"session_id": SID, "cwd": "/elsewhere"}),
@@ -2515,12 +2556,58 @@ def test_stop_ignores_input_it_cannot_trust(env, event):
     assert not (env.worklog_dir / ".state").exists()
 
 
-def test_stop_never_fails_the_turn_on_a_missing_transcript_or_layout(env):
+NOW = dt.datetime(2026, 11, 24, 10, 30, 5)
+ERROR_LOG = Path(".state/hook-errors.log")
+
+
+def _error_log(env):
+    return (env.worklog_dir / ERROR_LOG).read_text(encoding="utf-8").splitlines()
+
+
+@pytest.mark.parametrize(
+    ("event", "message"),
+    [
+        ("not json", "WorklogError: hook input is not JSON: Expecting value: line 1 column 1"),
+        ("[1]", "WorklogError: hook input is not a JSON object"),
+    ],
+)
+def test_stop_records_input_that_is_not_a_json_object_and_still_exits_0(env, event, message):
+    write_layout(env)
+    env.now = lambda: NOW
+    assert stop_hook(env, event) == (0, "")
+    [line] = _error_log(env)
+    assert line.startswith(f"2026-11-24 10:30:05 {message}")
+
+
+def test_stop_records_a_missing_layout_and_a_missing_transcript_and_still_exits_0(env):
+    env.now = lambda: NOW
     event = _stop_event(env)
     assert stop_hook(env, event) == (0, "")
     write_layout(env)
-    assert stop_hook(env, {**event, "transcript_path": str(env.home / "gone.jsonl")}) == (0, "")
-    assert not (env.worklog_dir / ".state").exists()
+    gone = env.home / "gone.jsonl"
+    assert stop_hook(env, {**event, "transcript_path": str(gone)}) == (0, "")
+    layout_error, transcript_error = _error_log(env)
+    assert layout_error.startswith("2026-11-24 10:30:05 LayoutError: ")
+    assert transcript_error == (
+        f"2026-11-24 10:30:05 FileNotFoundError: [Errno 2] No such file or directory: '{gone}'"
+    )
+
+
+def test_stop_trims_the_error_log_to_its_newest_lines(env):
+    write_layout(env)
+    env.now = lambda: NOW
+    log = env.worklog_dir / ERROR_LOG
+    log.parent.mkdir()
+    log.write_text("".join(f"old {n}\n" for n in range(100)))
+    assert stop_hook(env, "[1]") == (0, "")
+    lines = _error_log(env)
+    assert (len(lines), lines[0], lines[-1][:19]) == (100, "old 1", "2026-11-24 10:30:05")
+
+
+def test_stop_still_ends_the_turn_when_the_error_log_cannot_be_written(env):
+    write_layout(env)
+    (env.worklog_dir / ".state").write_text("a file where the folder should be")
+    assert stop_hook(env, "[1]") == (0, "")
 
 
 def test_stop_never_fails_the_turn_when_git_is_missing_for_an_auto_attach(env):
