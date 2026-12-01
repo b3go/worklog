@@ -5,6 +5,7 @@ import json
 import sys
 import urllib.request
 from dataclasses import replace
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -29,7 +30,7 @@ from test_cli_drift import BOUNDARY, SESSION_START, DriftGit, _marker, _record, 
 
 from worklog import cli
 from worklog.auth import BasicSession
-from worklog.config import load_config, render_config
+from worklog.config import config_path, load_config, render_config
 from worklog.system import read_optional
 
 __all__ = ["env"]  # fixture used by name
@@ -356,8 +357,9 @@ def test_run_reads_the_config_from_the_home_config_folder(env, monkeypatch, caps
     monkeypatch.delenv("WORKLOG_CONFIG")
     monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
     monkeypatch.setenv("WORKLOG_DATA", str(env.worklog_dir))
-    monkeypatch.setenv("HOME", str(env.home))
-    path = env.home / ".config" / "worklog" / "config.toml"
+    monkeypatch.delenv("APPDATA", raising=False)
+    monkeypatch.setattr(Path, "home", lambda: env.home)
+    path = config_path({}, sys.platform, env.home)
     path.parent.mkdir(parents=True)
     path.write_text("wip_limit = 7\n", encoding="utf-8")
     monkeypatch.setattr(sys, "argv", ["worklog", "config"])
