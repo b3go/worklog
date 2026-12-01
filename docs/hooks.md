@@ -155,8 +155,10 @@ this machine's sessions did, not the work streams.
   half-written last line waits for the next turn) and merges them in; a
   transcript shorter than `offset` is read again from the start. When the
   file holds more than twice as many lines as sessions plus 50, it is
-  rewritten with one line per session. Losing the file only costs one full
-  read per session.
+  rewritten with one line per session: the hook reads the file again right
+  before the atomic swap, so lines other sessions appended meanwhile are
+  kept. A line appended during the swap itself can still be lost. Losing
+  lines only costs one full read per session.
 - `.state/oneoffs.jsonl`: sessions declared one-offs by `oneoff`, with the
   reason and date; a `"removed": true` line cancels the session's earlier
   one-off (the file is append-only). A session attached to an item is never
