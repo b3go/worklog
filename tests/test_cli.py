@@ -25,10 +25,12 @@ from conftest import (
     write_item,
 )
 
-from worklog import cli, layout_commands
-from worklog.cli import Env, main
+from worklog import cli, hook_cmds, layout_commands, setup_cmds
+from worklog import env as env_module
+from worklog.cli import main
 from worklog.config import Config
 from worklog.encoding import project_dir_name
+from worklog.env import Env, configured_session, read_state
 from worklog.errors import GitError
 from worklog.hook import RULES
 from worklog.items import parse_item
@@ -461,7 +463,7 @@ def test_inventory_reads_invalid_utf8_transcripts_without_failing(env):
 
 def test_inventory_without_git_on_the_path_exits_2_and_writes_nothing(env, monkeypatch):
     write_layout(env)
-    monkeypatch.setattr(cli.shutil, "which", lambda name: None)
+    monkeypatch.setattr(env_module.shutil, "which", lambda name: None)
     assert run(env, "inventory") == (2, "error: git not found on PATH\n")
     assert not (env.worklog_dir / "inventory").exists()
 
@@ -1318,7 +1320,7 @@ def test_digest_replaces_the_digest_of_an_earlier_run(env):
 
 
 def test_digest_text_of_a_missing_digest_is_empty(env):
-    assert cli._digest_text(env) == ""
+    assert read_state(env.digest_file) == ""
 
 
 def test_env_defaults_to_the_real_sleep_and_clock(env):
@@ -1702,7 +1704,7 @@ def test_configured_session_without_a_file_returns_the_session_of_the_auth_helpe
     session = object()
     helper = SimpleNamespace(get_session=lambda: session)
     monkeypatch.setitem(sys.modules, "ado_auth", helper)
-    assert cli.configured_session(ado_config(tmp_path).trackers["ado"], {}) is session
+    assert configured_session(ado_config(tmp_path).trackers["ado"], {}) is session
     assert sys.path[0] == str(auth_scripts)
 
 
@@ -1710,8 +1712,8 @@ def test_configured_session_adds_the_helper_dir_to_the_path_only_once(
     auth_scripts, monkeypatch, tmp_path
 ):
     monkeypatch.setitem(sys.modules, "ado_auth", SimpleNamespace(get_session=object))
-    cli.configured_session(ado_config(tmp_path).trackers["ado"], {})
-    cli.configured_session(ado_config(tmp_path).trackers["ado"], {})
+    configured_session(ado_config(tmp_path).trackers["ado"], {})
+    configured_session(ado_config(tmp_path).trackers["ado"], {})
     assert sys.path.count(str(auth_scripts)) == 1
 
 
@@ -1724,7 +1726,7 @@ def test_configured_session_reports_a_missing_helper_as_an_ado_error(
         "import of ado_auth halted; None in sys.modules"
     )
     with pytest.raises(TrackerError) as excinfo:
-        cli.configured_session(ado_config(tmp_path).trackers["ado"], {})
+        configured_session(ado_config(tmp_path).trackers["ado"], {})
     assert str(excinfo.value) == expected
 
 
@@ -2079,14 +2081,14 @@ def test_version_prints_the_package_version(env, monkeypatch, capsys):
 
 
 def test_cli_version_is_the_installed_distributions_or_unknown(monkeypatch):
-    monkeypatch.setattr(cli.metadata, "version", lambda name: f"9.9 of {name}")
-    assert cli.cli_version() == "9.9 of worklog"
+    monkeypatch.setattr(setup_cmds.metadata, "version", lambda name: f"9.9 of {name}")
+    assert setup_cmds.cli_version() == "9.9 of worklog"
 
     def missing(name):
-        raise cli.metadata.PackageNotFoundError(name)
+        raise setup_cmds.metadata.PackageNotFoundError(name)
 
-    monkeypatch.setattr(cli.metadata, "version", missing)
-    assert cli.cli_version() == "unknown"
+    monkeypatch.setattr(setup_cmds.metadata, "version", missing)
+    assert setup_cmds.cli_version() == "unknown"
 
 
 def test_run_gives_the_commands_the_real_home_so_tilde_paths_are_rewritten(
@@ -2444,14 +2446,14 @@ def test_stop_compaction_keeps_a_line_another_session_appended_while_it_read_its
     ledger = env.worklog_dir / ".state" / "ledger.jsonl"
     ledger.parent.mkdir(parents=True)
     ledger.write_text((json.dumps({"session_id": "other", "tool_uses": 1}) + "\n") * 54)
-    real_read_from = cli.read_from
+    real_read_from = hook_cmds.read_from
 
     def read_while_another_session_appends(path, offset):
         with ledger.open("a", encoding="utf-8") as handle:
             handle.write(json.dumps({"session_id": "late", "tool_uses": 7}) + "\n")
         return real_read_from(path, offset)
 
-    monkeypatch.setattr(cli, "read_from", read_while_another_session_appends)
+    monkeypatch.setattr(hook_cmds, "read_from", read_while_another_session_appends)
     event = _stop_event(env, 2)
     stop_hook(env, event)
     records = {r["session_id"]: r["tool_uses"] for r in _ledger(env)}
@@ -2873,7 +2875,7 @@ def test_run_of_doctor_reports_a_broken_config_and_still_checks_the_rest(
     config.write_text("wip_limit = 0\n")
     monkeypatch.setenv("WORKLOG_CONFIG", str(config))
     monkeypatch.setenv("PATH", str(tmp_path))
-    monkeypatch.setattr(cli, "cli_version", lambda: "1.2.3")
+    monkeypatch.setattr(setup_cmds, "cli_version", lambda: "1.2.3")
     _no_data_dir(monkeypatch, tmp_path, "doctor", "--online")
     assert cli.run() == 2
     assert capsys.readouterr().out.splitlines()[:4] == [

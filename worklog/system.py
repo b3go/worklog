@@ -501,6 +501,11 @@ def remove_files(directory: Path, names: Sequence[str]) -> None:
 COMMAND_TIMEOUT_SECONDS = 30
 
 
+def own_pids() -> set[int]:
+    """This process and its parent, which a relocate must not count as users."""
+    return {os.getpid(), os.getppid()}
+
+
 def read_optional(path: Path) -> str | None:
     """The text of ``path``; ``None`` when it does not exist."""
     try:

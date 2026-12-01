@@ -14,6 +14,7 @@ from pathlib import Path
 
 from .defaults import CLI
 from .items import Item
+from .layout import Layout
 from .ledger import LedgerRecord
 
 DRIFT_FRESH = "fresh"
@@ -46,6 +47,8 @@ class Drift:
 
 
 FactsFor = Callable[[str, dt.date], BranchFacts | None]
+# ``DriftProbe.facts``: the facts of an entry of the group in that folder.
+GroupFacts = Callable[[Path, str, dt.date], BranchFacts | None]
 
 
 def split_entry(entry: str) -> tuple[str, str]:
@@ -71,6 +74,12 @@ def item_drift(item: Item, facts_for: FactsFor) -> Drift:
             entries.append(facts)
     status = DRIFT_DRIFT if entries else DRIFT_FRESH
     return Drift(status, item.updated, tuple(entries))
+
+
+def layout_drift(layout: Layout, facts: GroupFacts, item: Item) -> Drift:
+    """The drift of ``item``, its repos looked up in the folder of its group."""
+    group_dir = layout.group_dir(item.group_dir)
+    return item_drift(item, lambda entry, updated: facts(group_dir, entry, updated))
 
 
 def _commits(count: int) -> str:
