@@ -88,8 +88,10 @@ def test_init_again_changes_nothing_and_refreshes_its_own_guard(fresh):
     fresh.config = load_config(path, read_optional, fresh.home)
     (fresh.worklog_dir / "sessions.tsv").write_text("kept\n")
     data, hook = fresh.worklog_dir, fresh.worklog_dir / ".git" / "hooks" / "pre-commit"
-    code, out = run(fresh, "init")
-    assert (code, out.splitlines()[0]) == (0, f"refreshed the commit guard {hook}")
+    assert run(fresh, "init") == (
+        0,
+        f"refreshed the commit guard {hook}\nworklog data in {data}; next: `worklog doctor`\n",
+    )
     assert (data / "sessions.tsv").read_text() == "kept\n"
     assert _git(data, "rev-list", "--count", "HEAD") == "1\n"
 
