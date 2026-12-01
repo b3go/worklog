@@ -2,7 +2,6 @@
 
 import datetime as dt
 import json
-import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -20,6 +19,7 @@ from test_cli import (
 )
 
 from worklog import cli
+from worklog.errors import GitError
 
 __all__ = ["env"]  # fixture used by name
 
@@ -57,7 +57,7 @@ class DriftGit:
 
 
 def _no_git():
-    raise RuntimeError("git not found on PATH")
+    raise GitError("git not found on PATH")
 
 
 def _setup(env, git, extra="repos: [app@feat/x]\n", attach=True, updated="2026-11-20"):
@@ -146,7 +146,7 @@ def test_stop_ignores_an_event_without_a_working_directory(env):
 
 
 def test_stop_lets_the_turn_end_when_git_times_out(env):
-    git = DriftGit(error=subprocess.TimeoutExpired("git", 3))
+    git = DriftGit(error=GitError("git timed out"))
     _setup(env, git)
     assert stop_hook(env, _stop_event(env, 3, _record())) == (0, "")
     assert not _marker(env).exists()
@@ -195,7 +195,7 @@ def test_session_start_asks_git_nothing_for_an_attached_item_without_repos(env):
 
 
 def test_session_start_skips_the_check_after_a_git_timeout(env):
-    git = DriftGit(error=subprocess.TimeoutExpired("git", 3))
+    git = DriftGit(error=GitError("git timed out"))
     _setup(env, git, extra="repos: [app@a, app@b, app@c]\n")
     assert "snapshot stale" not in _context(env)
     assert len(git.calls) == 1

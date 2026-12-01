@@ -13,6 +13,8 @@ from pathlib import Path
 
 import yaml
 
+from .errors import WorklogError
+
 ARCHIVE_DIR = "_archive"
 WORKTREES_DIR = "worktrees"
 _TOP_KEYS = ("root", "groups", "archive")
@@ -22,7 +24,7 @@ _DIR_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 _RESERVED = (ARCHIVE_DIR, "worklog")
 
 
-class LayoutError(ValueError):
+class LayoutError(WorklogError):
     """A layout file that does not follow the format."""
 
 

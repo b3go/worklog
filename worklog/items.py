@@ -9,6 +9,7 @@ from pathlib import Path
 
 import yaml
 
+from .errors import WorklogError
 from .refs import NO_CATALOG, PR, WORK, Catalog, is_ref_value, label, link, parse_value
 
 STATUSES = ("active", "waiting", "parked", "done")
@@ -56,7 +57,7 @@ def _represent_list(dumper: yaml.SafeDumper, data: list) -> yaml.Node:
 _PlainDumper.add_representer(list, _represent_list)
 
 
-class ItemError(ValueError):
+class ItemError(WorklogError):
     """An item file that does not follow the format."""
 
 

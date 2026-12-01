@@ -14,6 +14,7 @@ import re
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
 
+from .errors import WorklogError
 from .items import Item
 from .precommit import SESSIONS_PATH
 
@@ -70,7 +71,7 @@ def link_line(session_id: str, ref: str, date: dt.date) -> str:
     fields = [session_id, ref, date.isoformat()]
     error = _line_error(fields)
     if error:
-        raise ValueError(f"cannot link {session_id!r} to {ref!r}: {error}")
+        raise WorklogError(f"cannot link {session_id!r} to {ref!r}: {error}")
     return "\t".join(fields) + "\n"
 
 

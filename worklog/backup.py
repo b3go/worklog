@@ -8,13 +8,15 @@ import re
 from collections.abc import Mapping
 from pathlib import Path
 
+from .errors import WorklogError
+
 DEST_ENV = "WORKLOG_BACKUP_DIR"
 DEFAULT_KEEP = 7
 ARCHIVE_FORMAT = "worklog-%Y%m%d-%H%M%S.tar.gz"
 ARCHIVE_NAME = re.compile(r"worklog-\d{8}-\d{6}\.tar\.gz")
 
 
-class BackupError(RuntimeError):
+class BackupError(WorklogError):
     pass
 
 

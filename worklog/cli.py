@@ -10,7 +10,6 @@ import json
 import os
 import re
 import shutil
-import subprocess
 import sys
 import tarfile
 import time
@@ -70,6 +69,7 @@ from .edits import (
     new_item,
     parse_assignment,
 )
+from .errors import GitError, WorklogError
 from .hook import (
     build_context,
     drift_candidates,
@@ -121,7 +121,6 @@ from .ledger import (
 )
 from .lookups import Lookup, look_up, lookup_findings, ref_findings, wanted
 from .precommit import SESSIONS_PATH, item_file, precommit_reasons
-from .relocate import PlanError
 from .sessions import (
     SESSIONS_FILE,
     legacy_findings,
@@ -159,6 +158,7 @@ from .system import (
     command_stdout,
     commit_paths,
     file_names,
+    git_checked,
     keyring_password,
     make_git,
     move_item,
@@ -198,7 +198,7 @@ def configured_session(tracker: Tracker, environ: Mapping[str, str]) -> HttpSess
 def _git_runner(timeout: float = GIT_TIMEOUT_SECONDS) -> GitRunner:
     binary = shutil.which("git")
     if binary is None:
-        raise RuntimeError("git not found on PATH")
+        raise GitError("git not found on PATH")
     return make_git(binary, timeout)
 
 
@@ -316,7 +316,7 @@ def cmd_index(env: Env, args: argparse.Namespace, out: TextIO) -> int:
 def cmd_precommit(env: Env, args: argparse.Namespace, out: TextIO) -> int:
     """Commit guard: refuse a commit that mixes items with other paths, spans more
     than one item, or stages an item file that does not parse."""
-    git = _git_runner()
+    git = env.git()
     staged, present = staged_paths(git, env.worklog_dir)
     errors = {}
     if SESSIONS_PATH in present:
@@ -490,14 +490,14 @@ def _drift_findings(env: Env, items: list[Item]) -> list[Finding]:
     """One finding per open item whose branches moved on since its snapshot."""
     try:
         probe = DriftProbe(env.drift_git())
-    except RuntimeError:
+    except GitError:
         return []
     layout = env.layout()
     drifts = [(i, _drift(layout, probe, i)) for i in items if i.status in OPEN_STATUSES]
     return [Finding("drift", finding_text(i.ref, d)) for i, d in drifts if d.entries]
 
 
-TRACKER_ERRORS = (RuntimeError, OSError, ValueError)
+TRACKER_ERRORS = (WorklogError, OSError)
 
 
 def _tracker_findings(env: Env, items: list[Item], tolerant: bool) -> list[Finding]:
@@ -534,7 +534,7 @@ def cmd_digest(env: Env, args: argparse.Namespace, out: TextIO) -> int:
     items, broken = _load(env)
     try:
         findings = _local_findings(env, items, broken, CHECK_DAYS)
-    except (OSError, ValueError) as exc:
+    except (OSError, WorklogError) as exc:
         findings = [Finding("check failed", f"local check failed: {exc}")]
     findings += _tracker_findings(env, items, tolerant=True)
     names = [f"{i.group_dir}/{i.slug}" for i in items]
@@ -576,6 +576,17 @@ def _read_state(path: Path) -> str:
         return ""
 
 
+def _hook_event(stdin: TextIO) -> dict:
+    """The JSON object a hook receives on stdin."""
+    try:
+        event = json.load(stdin)
+    except ValueError as exc:
+        raise WorklogError(f"hook input is not JSON: {exc}") from exc
+    if not isinstance(event, dict):
+        raise WorklogError("hook input is not a JSON object")
+    return event
+
+
 def _digest_hint(env: Env, items: list[Item], sid: str) -> str:
     """The digest line: ``digest.json`` re-filtered against today's items,
     attachments and one-offs, else the Markdown digest as written."""
@@ -595,7 +606,7 @@ def _stale_snapshot_lines(env: Env, items: list[Item], sid: str) -> str:
         return ""
     try:
         probe = DriftProbe(env.drift_git(), DRIFT_HOOK_GIT_CALLS)
-    except RuntimeError:
+    except GitError:
         return ""
     layout = env.layout()
     lines = []
@@ -609,9 +620,7 @@ def _stale_snapshot_lines(env: Env, items: list[Item], sid: str) -> str:
 def cmd_session_start(env: Env, stdin: TextIO, out: TextIO) -> int:
     """Hook entry point; never blocks a session, reports its own failure."""
     try:
-        event = json.load(stdin)
-        if not isinstance(event, dict):
-            raise ValueError("hook input is not a JSON object")
+        event = _hook_event(stdin)
         sid = str(event.get("session_id") or "")
         rc = bridge_session_id(env.claude_dir / "sessions", sid) if sid else ""
         items, broken = _load(env)
@@ -633,7 +642,7 @@ def cmd_session_start(env: Env, stdin: TextIO, out: TextIO) -> int:
         hint = _digest_hint(env, items, sid)
         if context and hint:
             context += "\n" + hint
-    except (OSError, ValueError, LayoutError) as exc:
+    except (OSError, WorklogError) as exc:
         context = f"Worklog hook failed: {exc}. Fix {env.worklog_dir} before relying on it."
         title = ""
     if context:
@@ -728,9 +737,7 @@ def cmd_stop(env: Env, stdin: TextIO, out: TextIO) -> int:
     still auto-attaches.
     """
     try:
-        event = json.load(stdin)
-        if not isinstance(event, dict):
-            return 0
+        event = _hook_event(stdin)
         sid = event.get("session_id")
         if not isinstance(sid, str) or not SESSION_ID.fullmatch(sid):
             return 0
@@ -753,7 +760,7 @@ def cmd_stop(env: Env, stdin: TextIO, out: TextIO) -> int:
             marker.parent.mkdir(parents=True, exist_ok=True)
             marker.touch()
             json.dump(stop_output(reason), out)
-    except (OSError, ValueError, LayoutError, RuntimeError, subprocess.SubprocessError):
+    except (OSError, WorklogError):
         return 0
     return 0
 
@@ -942,16 +949,9 @@ def cli_version() -> str:
         return "unknown"
 
 
-def _git_checked(git: GitRunner, repo: Path, args: list[str]) -> str:
-    result = git(repo, args)
-    if result.returncode != 0:
-        raise RuntimeError(f"git {args[0]} failed: {result.stderr.strip()}")
-    return result.stdout.strip()
-
-
 def _hooks_dir(git: GitRunner, data: Path) -> Path:
     """Where git looks for the hooks of ``data`` (``core.hooksPath`` counts)."""
-    return data / _git_checked(git, data, ["rev-parse", "--git-path", "hooks"])
+    return data / git_checked(git, data, ["rev-parse", "--git-path", "hooks"]).stdout.strip()
 
 
 def _install_hook(env: Env, git: GitRunner, data: Path, out: TextIO) -> None:
@@ -998,7 +998,7 @@ def cmd_init(env: Env, args: argparse.Namespace, out: TextIO) -> int:
     git = env.git()
     data.mkdir(parents=True, exist_ok=True)
     if not (data / ".git").exists():
-        _git_checked(git, data, ["init", "--initial-branch=main"])
+        git_checked(git, data, ["init", "--initial-branch=main"])
         print(f"created git repo {data}", file=out)
     (data / ITEMS_DIR).mkdir(exist_ok=True)
     sessions = data / SESSIONS_FILE
@@ -1042,7 +1042,7 @@ def _data_checks(env: Env) -> list[Check]:
     checks = [Check(OK, f"data dir {data}")]
     try:
         hooks = _hooks_dir(env.git(), data)
-    except RuntimeError:
+    except GitError:
         return [*checks, Check(ERROR, f"{data} is not a git repository; run `{CLI} init`")]
     hook = hooks / "pre-commit"
     if hook_kind(read_optional(hook)) == "ours":
@@ -1204,7 +1204,7 @@ def main(argv: list[str], env: Env, stdin: TextIO, out: TextIO) -> int:
         return cmd_stop(env, stdin, out)
     try:
         return commands[args.command](env, args, out)
-    except (LayoutError, ItemError, PlanError, RuntimeError, OSError, tarfile.TarError) as exc:
+    except (WorklogError, OSError, tarfile.TarError) as exc:
         print(f"error: {exc}", file=out)
         return 2
 

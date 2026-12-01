@@ -29,6 +29,7 @@ from worklog import cli, layout_commands
 from worklog.cli import Env, main
 from worklog.config import Config
 from worklog.encoding import project_dir_name
+from worklog.errors import GitError
 from worklog.hook import RULES
 from worklog.items import parse_item
 from worklog.trackers.base import TrackerError
@@ -955,8 +956,8 @@ def test_session_start_without_a_session_id_still_works(env):
 @pytest.mark.parametrize(
     ("event", "reason"),
     [
-        ("", "Expecting value"),
-        ("{not json", "Expecting property name"),
+        ("", "hook input is not JSON: Expecting value"),
+        ("{not json", "hook input is not JSON: Expecting property name"),
         ("[1]", "hook input is not a JSON object"),
         ("null", "hook input is not a JSON object"),
     ],
@@ -1369,7 +1370,7 @@ class _NotJson:
     [
         (_no_auth, "ado-auth helper not importable: no module"),
         (lambda name: _Unreachable(), "ado.example.com unreachable"),
-        (lambda name: _NotJson(), "Expecting value"),
+        (lambda name: _NotJson(), "work item response is not JSON"),
     ],
 )
 def test_digest_records_an_ado_failure_as_a_finding_and_still_succeeds(env, factory, reason):
@@ -2555,7 +2556,7 @@ def test_stop_never_fails_the_turn_when_git_is_missing_for_an_auto_attach(env):
     _matching_item(env, extra=BRANCH_EXTRA)
 
     def no_git():
-        raise RuntimeError("git not found on PATH")
+        raise GitError("git not found on PATH")
 
     env.git = no_git
     assert stop_hook(env, _stop_event(env, 20, _branch_record())) == (0, "")
@@ -2860,6 +2861,18 @@ def test_precommit_allows_one_item_with_its_folder(git_worklog):
 def test_precommit_allows_code_and_docs_without_items(git_worklog):
     _stage(git_worklog, {"worklog/x.py": "", "README.md": "r"})
     assert run(git_worklog, "precommit") == (0, "")
+
+
+def test_precommit_asks_the_injected_git_runner_about_the_staged_paths(env):
+    calls = []
+
+    def git(cwd, args):
+        calls.append((cwd, args[:3]))
+        return SimpleNamespace(returncode=0, stdout="README.md\0", stderr="")
+
+    env.git = lambda: git
+    assert run(env, "precommit") == (0, "")
+    assert calls == [(env.worklog_dir, ["diff", "--cached", "--name-only"])] * 2
 
 
 @NEEDS_GIT
@@ -3224,7 +3237,7 @@ def test_backup_dest_option_beats_the_environment(env, dest, tmp_path):
     code, out = run(env, "backup", "--dest", str(dest))
     assert (code, out, calls) == (
         2,
-        "error: git bundle create failed: stop\n",
+        f"error: git bundle create failed in {env.worklog_dir}: stop\n",
         [["bundle", "create"]],
     )
 
@@ -3270,7 +3283,10 @@ def test_backup_prunes_nothing_when_the_bundle_does_not_verify(env, dest):
 
     env.git = lambda: git
     code, out = run(env, "backup", "--dest", str(dest), "--keep", "1")
-    assert (code, out) == (2, "error: git bundle verify failed: bad bundle\n")
+    assert (code, out) == (
+        2,
+        f"error: git bundle verify failed in {env.worklog_dir}: bad bundle\n",
+    )
     assert os.listdir(dest) == [_old(1)]
 
 

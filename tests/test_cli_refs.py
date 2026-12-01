@@ -21,6 +21,7 @@ from test_cli import (
 )
 
 from worklog.config import load_config
+from worklog.errors import WorklogError
 from worklog.system import read_optional
 
 __all__ = ["env"]  # fixture used by name
@@ -121,7 +122,7 @@ def test_check_without_refs_logs_in_nowhere(env):
 def test_check_fails_on_the_first_tracker_error(env):
     _configure(env)
     write_item(env.items_dir, "app", extra="prs: ['gh:o/r#8', 'ado:1']\n")
-    factory, _ = _sessions(ado=RuntimeError("ado down"), gh=_Routed({}))
+    factory, _ = _sessions(ado=WorklogError("ado down"), gh=_Routed({}))
     env.tracker_session = factory
     assert run(env, "check", "--days", "0") == (2, "error: ado down\n")
 
@@ -148,7 +149,7 @@ def test_digest_keeps_the_findings_of_a_tracker_that_answered_when_another_fails
     env.now = lambda: dt.datetime(2026, 11, 24, 6, 2)
     write_item(env.items_dir, "app", extra="prs: ['gh:o/r#8', 'ado:19063']\n")
     gh = _Routed({f"{API}/o/r/pulls/8": (200, {"state": "closed", "merged_at": None})})
-    factory, _ = _sessions(ado=RuntimeError("auth: environment variable PAT is not set"), gh=gh)
+    factory, _ = _sessions(ado=WorklogError("auth: environment variable PAT is not set"), gh=gh)
     env.tracker_session = factory
     code, out = run(env, "digest")
     assert (code, out.split("; findings: ")[1]) == (0, "2 (1 PRs abandoned, 1 tracker failed)\n")

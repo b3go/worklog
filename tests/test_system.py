@@ -13,6 +13,7 @@ from conftest import jsonl, tree
 
 from worklog import system
 from worklog.drift import BranchFacts
+from worklog.errors import GitError, WorklogError
 from worklog.relocate import LiveSession
 from worklog.system import (
     DiskOps,
@@ -20,6 +21,7 @@ from worklog.system import (
     DriftProbe,
     bridge_session_id,
     commit_paths,
+    git_checked,
     live_sessions,
     make_git,
     merge_index,
@@ -224,7 +226,7 @@ def test_linked_worktrees_raises_with_git_stderr_on_failure(tmp_path):
             ): done(128, stderr=" fatal: boom \n")
         }
     )
-    with pytest.raises(RuntimeError) as exc:
+    with pytest.raises(WorklogError) as exc:
         DiskProbe(git).linked_worktrees(tmp_path)
     assert str(exc.value) == f"git worktree list failed in {tmp_path}: fatal: boom"
 
@@ -367,8 +369,9 @@ def test_repair_worktrees_raises_when_git_repair_fails():
             ): done(1, stderr="bad\n")
         }
     )
-    with pytest.raises(RuntimeError, match="git worktree repair failed: bad"):
+    with pytest.raises(WorklogError) as exc:
         DiskOps(git).repair_worktrees(Path("/m"), (Path("/w/1"),))
+    assert str(exc.value) == f"git worktree repair failed in {Path('/m')}: bad"
 
 
 def test_repair_worktrees_raises_when_a_worktree_is_still_broken_after_repair():
@@ -391,9 +394,11 @@ def test_repair_worktrees_raises_when_a_worktree_is_still_broken_after_repair():
             ): done(128, stderr="not a repo\n"),
         }
     )
-    with pytest.raises(RuntimeError) as exc:
+    with pytest.raises(WorklogError) as exc:
         DiskOps(git).repair_worktrees(Path("/m"), (Path("/w/1"),))
-    assert str(exc.value) == f"{Path('/w/1')} still broken: not a repo"
+    assert str(exc.value) == (
+        f"{Path('/w/1')} still broken: git rev-parse failed in {Path('/w/1')}: not a repo"
+    )
 
 
 GIT = shutil.which("git")
@@ -440,7 +445,7 @@ def test_repair_worktrees_of_a_path_that_is_not_a_worktree_raises(repo_with_work
     tmp_path, main, _ = repo_with_worktree
     plain = tmp_path / "plain"
     plain.mkdir()
-    with pytest.raises(RuntimeError):
+    with pytest.raises(WorklogError):
         DiskOps(make_git(GIT)).repair_worktrees(main, (plain,))
 
 
@@ -1350,18 +1355,18 @@ def _failing_git(fail_step):
 def test_backup_archive_fails_on_a_git_error_and_leaves_nothing(tmp_path):
     target = tmp_path / "b.tar.gz"
     git, seen = _failing_git("create")
-    with pytest.raises(RuntimeError) as exc:
+    with pytest.raises(WorklogError) as exc:
         system.build_backup_archive(git, tmp_path, tmp_path / ".state", target)
-    assert str(exc.value) == "git bundle create failed: fatal: nope"
+    assert str(exc.value) == f"git bundle create failed in {tmp_path}: fatal: nope"
     assert (seen, os.listdir(tmp_path)) == ([(tmp_path, ["bundle", "create"], ["--all"])], [])
 
 
 def test_backup_archive_refuses_a_bundle_that_does_not_verify(tmp_path):
     target = tmp_path / "b.tar.gz"
     git, seen = _failing_git("verify")
-    with pytest.raises(RuntimeError) as exc:
+    with pytest.raises(WorklogError) as exc:
         system.build_backup_archive(git, tmp_path, tmp_path / ".state", target)
-    assert str(exc.value) == "git bundle verify failed: fatal: nope"
+    assert str(exc.value) == f"git bundle verify failed in {tmp_path}: fatal: nope"
     assert [step[1] for step in seen] == [["bundle", "create"], ["bundle", "verify"]]
     assert git.homes == [tmp_path, tmp_path]
     assert os.listdir(tmp_path) == []
@@ -1447,6 +1452,31 @@ def test_make_git_passes_its_timeout_to_subprocess(monkeypatch):
     assert seen["timeout"] == 2.5
 
 
+def test_make_git_turns_a_timeout_into_a_git_error_naming_the_command_and_folder(monkeypatch):
+    def slow(command, **kwargs):
+        raise subprocess.TimeoutExpired(command, kwargs["timeout"])
+
+    monkeypatch.setattr(subprocess, "run", slow)
+    with pytest.raises(GitError) as exc:
+        make_git("git", 2.5)(Path("/r"), ["fetch", "--all"])
+    assert str(exc.value) == f"git fetch timed out after 2.5 s in {Path('/r')}"
+
+
+def test_git_checked_returns_the_result_of_a_successful_call():
+    git = FakeGit({(Path("/r"), ("status",)): done(0, stdout="clean\n")})
+    assert git_checked(git, Path("/r"), ["status"]).stdout == "clean\n"
+
+
+def test_git_checked_names_the_subcommand_or_the_given_name_and_git_complaint():
+    git = FakeGit({(Path("/r"), ("worktree", "list")): done(1, stderr="boom\n")})
+    with pytest.raises(GitError) as exc:
+        git_checked(git, Path("/r"), ["worktree", "list"])
+    assert str(exc.value) == f"git worktree failed in {Path('/r')}: boom"
+    with pytest.raises(GitError) as exc:
+        git_checked(git, Path("/r"), ["worktree", "list"], "worktree list")
+    assert str(exc.value) == f"git worktree list failed in {Path('/r')}: boom"
+
+
 def test_drift_probe_counts_commits_after_the_snapshot_day_and_notes_a_dirty_checkout(tmp_path):
     group = _drift_group(tmp_path, ["app--x", "other--y"])
     git = _fake(
@@ -1519,7 +1549,7 @@ def test_drift_probe_gives_no_signal_when_git_log_fails(tmp_path):
     assert DriftProbe(git).facts(group, "app@feat/x", DRIFT_DAY) is None
 
 
-@pytest.mark.parametrize("error", [subprocess.TimeoutExpired("git", 3), FileNotFoundError("git")])
+@pytest.mark.parametrize("error", [GitError("git timed out"), FileNotFoundError("git")])
 def test_drift_probe_stops_asking_git_after_a_timeout_or_os_error(tmp_path, error):
     group = _drift_group(tmp_path)
     calls = []
@@ -1592,7 +1622,7 @@ def test_command_stdout_reports_a_failure_by_exit_code_never_by_output(monkeypat
     monkeypatch.setattr(
         system.subprocess, "run", lambda c, **k: done(returncode=3, stdout="tok", stderr="tok")
     )
-    with pytest.raises(RuntimeError) as exc:
+    with pytest.raises(WorklogError) as exc:
         system.command_stdout(["pass", "ado"])
     assert str(exc.value) == "pass exited with 3"
 
@@ -1602,7 +1632,7 @@ def test_command_stdout_reports_a_timeout(monkeypatch):
         raise subprocess.TimeoutExpired(command, kwargs["timeout"])
 
     monkeypatch.setattr(system.subprocess, "run", slow)
-    with pytest.raises(RuntimeError) as exc:
+    with pytest.raises(WorklogError) as exc:
         system.command_stdout(["pass"], 2.5)
     assert str(exc.value) == "pass timed out after 2.5 s"
 
@@ -1639,14 +1669,14 @@ def test_keyring_password_reports_a_keyring_failure(monkeypatch):
         raise _KeyringError("locked")
 
     _fake_keyring(monkeypatch, locked)
-    with pytest.raises(RuntimeError) as exc:
+    with pytest.raises(WorklogError) as exc:
         system.keyring_password("ado", "me")
     assert str(exc.value) == "keyring lookup for 'ado' failed: locked"
 
 
 def test_keyring_password_without_the_package_says_so(monkeypatch):
     monkeypatch.setitem(sys.modules, "keyring", None)
-    with pytest.raises(RuntimeError) as exc:
+    with pytest.raises(WorklogError) as exc:
         system.keyring_password("ado", "me")
     assert str(exc.value) == (
         "keyring auth needs the keyring package: import of keyring halted; None in sys.modules"

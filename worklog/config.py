@@ -16,6 +16,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from .defaults import STANDARD_FINISHED_STATES
+from .errors import WorklogError
 from .items import WIP_LIMIT
 from .layout import valid_group_name
 from .refs import AZURE_DEVOPS, GITHUB, TRACKER_NAME, Catalog, Site
@@ -60,7 +61,7 @@ _ENV_VAR = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _FACTORY = re.compile(r"[A-Za-z_][\w.]*:[A-Za-z_]\w*")
 
 
-class ConfigError(ValueError):
+class ConfigError(WorklogError):
     """A config file that cannot be read or does not follow the schema."""
 
 

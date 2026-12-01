@@ -15,6 +15,7 @@ from worklog.auth import (
     token,
 )
 from worklog.config import CommandAuth, EnvAuth, FirstAuth, KeyringAuth, PythonAuth, Tracker
+from worklog.errors import WorklogError
 from worklog.trackers.base import TrackerError
 
 URL = "https://ado.example.com/Coll/_apis/wit/workitems"
@@ -298,7 +299,7 @@ def test_the_github_login_chain_falls_back_to_gh_auth_token():
             FileNotFoundError(2, "No such file or directory", "gh"),
             "[Errno 2] No such file or directory: 'gh'",
         ),
-        (RuntimeError("gh exited with 1"), "gh exited with 1"),
+        (WorklogError("gh exited with 1"), "gh exited with 1"),
         (None, "gh printed no token"),
     ],
 )

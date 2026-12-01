@@ -13,6 +13,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from .drift import BranchFacts, snapshot_boundary, split_entry
+from .errors import GitError, WorklogError
 from .paths import collapse_path, remap_path
 from .relocate import MEMORY_INDEX, LiveSession
 
@@ -24,18 +25,32 @@ LOCK_BACKOFF_SECONDS = 0.1
 
 def make_git(git_binary: str, timeout: float = GIT_TIMEOUT_SECONDS) -> GitRunner:
     """A runner for ``git -C <cwd> <args>`` that never raises on exit codes
-    (it raises ``subprocess.TimeoutExpired`` after ``timeout`` seconds)."""
+    (it raises ``GitError`` after ``timeout`` seconds)."""
 
     def run(cwd: Path, args: Sequence[str]) -> subprocess.CompletedProcess:
-        return subprocess.run(
-            [git_binary, "-C", str(cwd), *args],
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=timeout,
-        )
+        try:
+            return subprocess.run(
+                [git_binary, "-C", str(cwd), *args],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=timeout,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise GitError(f"git {args[0]} timed out after {timeout:g} s in {cwd}") from exc
 
     return run
+
+
+def git_checked(
+    git: GitRunner, cwd: Path, args: Sequence[str], name: str | None = None
+) -> subprocess.CompletedProcess:
+    """Run git and return the result; a failed exit is a ``GitError`` naming
+    ``name`` (default: the subcommand), ``cwd`` and git's complaint."""
+    result = git(cwd, args)
+    if result.returncode != 0:
+        raise GitError(f"git {name or args[0]} failed in {cwd}: {result.stderr.strip()}")
+    return result
 
 
 def _index_lock_held(result: subprocess.CompletedProcess) -> bool:
@@ -111,9 +126,7 @@ class DiskProbe:
     def linked_worktrees(self, main: Path) -> list[tuple[Path, bool]]:
         if not (main / ".git").is_dir():
             return []
-        result = self._git(main, ["worktree", "list", "--porcelain"])
-        if result.returncode != 0:
-            raise RuntimeError(f"git worktree list failed in {main}: {result.stderr.strip()}")
+        result = git_checked(self._git, main, ["worktree", "list", "--porcelain"], "worktree list")
         return parse_worktree_list(result.stdout)[1:]
 
     def worktree_main(self, worktree: Path) -> Path | None:
@@ -156,7 +169,7 @@ class DriftProbe:
         self._calls += 1
         try:
             result = self._git(cwd, args)
-        except (subprocess.TimeoutExpired, OSError):
+        except (GitError, OSError):
             self._stopped = True
             return None
         return result.stdout if result.returncode == 0 else None
@@ -318,13 +331,14 @@ class DiskOps:
         os.rename(src, dst)
 
     def repair_worktrees(self, main: Path, worktrees: tuple[Path, ...]) -> None:
-        result = self._git(main, ["worktree", "repair", *map(str, worktrees)])
-        if result.returncode != 0:
-            raise RuntimeError(f"git worktree repair failed: {result.stderr.strip()}")
+        git_checked(
+            self._git, main, ["worktree", "repair", *map(str, worktrees)], "worktree repair"
+        )
         for worktree in worktrees:
-            check = self._git(worktree, ["rev-parse", "--git-dir"])
-            if check.returncode != 0:
-                raise RuntimeError(f"{worktree} still broken: {check.stderr.strip()}")
+            try:
+                git_checked(self._git, worktree, ["rev-parse", "--git-dir"])
+            except GitError as exc:
+                raise GitError(f"{worktree} still broken: {exc}") from exc
 
     def merge_memory(self, src: Path, dst: Path) -> None:
         dst.mkdir(parents=True, exist_ok=True)
@@ -488,10 +502,7 @@ def pid_alive(proc: Path, pid: int) -> bool:
 
 
 def _git_stdout(git: GitRunner, repo: Path, args: Sequence[str]) -> str:
-    result = git(repo, args)
-    if result.returncode != 0:
-        raise RuntimeError(f"git {args[0]} failed in {repo}: {result.stderr.strip()}")
-    return result.stdout
+    return git_checked(git, repo, args).stdout
 
 
 def staged_paths(git: GitRunner, repo: Path) -> tuple[list[str], list[str]]:
@@ -522,12 +533,8 @@ def build_backup_archive(git: GitRunner, repo: Path, state_dir: Path, target: Pa
     """
     with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
         bundle = Path(tmp) / BUNDLE_NAME
-        result = git(repo, ["bundle", "create", str(bundle), "--all"])
-        if result.returncode != 0:
-            raise RuntimeError(f"git bundle create failed: {result.stderr.strip()}")
-        result = git(repo, ["bundle", "verify", str(bundle)])
-        if result.returncode != 0:
-            raise RuntimeError(f"git bundle verify failed: {result.stderr.strip()}")
+        git_checked(git, repo, ["bundle", "create", str(bundle), "--all"], "bundle create")
+        git_checked(git, repo, ["bundle", "verify", str(bundle)], "bundle verify")
         part = Path(tmp) / target.name
         with tarfile.open(part, "w:gz") as archive:
             archive.add(bundle, arcname=BUNDLE_NAME)
@@ -559,15 +566,15 @@ def read_optional(path: Path) -> str | None:
 
 def command_stdout(argv: Sequence[str], timeout: float = COMMAND_TIMEOUT_SECONDS) -> str:
     """What ``argv`` (no shell) prints on stdout; a failure or a timeout is a
-    ``RuntimeError`` that names the command, never its output."""
+    ``WorklogError`` that names the command, never its output."""
     try:
         result = subprocess.run(
             list(argv), capture_output=True, text=True, timeout=timeout, check=False
         )
     except subprocess.TimeoutExpired as exc:
-        raise RuntimeError(f"{argv[0]} timed out after {timeout:g} s") from exc
+        raise WorklogError(f"{argv[0]} timed out after {timeout:g} s") from exc
     if result.returncode != 0:
-        raise RuntimeError(f"{argv[0]} exited with {result.returncode}")
+        raise WorklogError(f"{argv[0]} exited with {result.returncode}")
     return result.stdout
 
 
@@ -577,8 +584,8 @@ def keyring_password(service: str, user: str) -> str | None:
         import keyring  # noqa: PLC0415
         from keyring.errors import KeyringError  # noqa: PLC0415
     except ImportError as exc:
-        raise RuntimeError(f"keyring auth needs the keyring package: {exc}") from exc
+        raise WorklogError(f"keyring auth needs the keyring package: {exc}") from exc
     try:
         return keyring.get_password(service, user)
     except KeyringError as exc:
-        raise RuntimeError(f"keyring lookup for {service!r} failed: {exc}") from exc
+        raise WorklogError(f"keyring lookup for {service!r} failed: {exc}") from exc

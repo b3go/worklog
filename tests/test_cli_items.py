@@ -10,6 +10,7 @@ from conftest import item_text, write_item
 from test_cli import _fake_git, _git_out, _ok, env, git_worklog, hook, run, tree, write_layout
 
 from worklog.edits import TEMPLATE
+from worklog.errors import WorklogError
 
 __all__ = ["env", "git_worklog"]  # fixtures used by name
 NEEDS_GIT = pytest.mark.skipif(shutil.which("git") is None, reason="git required")
@@ -377,7 +378,7 @@ def test_digest_counts_the_new_kinds_of_findings(env):
         env.items_dir, "kube", extra="ado: [7]\nblocked_by: [gitops/gone]\nsessions:\n- id: s0\n"
     )
     (env.worklog_dir / "sessions.tsv").write_text("bad\n")
-    env.tracker_session = lambda name: (_ for _ in ()).throw(RuntimeError("offline"))
+    env.tracker_session = lambda name: (_ for _ in ()).throw(WorklogError("offline"))
     assert run(env, "digest")[0] == 0
     assert "(1 unknown blocker, 1 legacy sessions, 1 session links, 1 tracker failed)" in (
         env.digest_file.read_text(encoding="utf-8")

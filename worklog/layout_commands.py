@@ -13,6 +13,7 @@ from collections.abc import Callable
 from functools import partial
 from typing import TYPE_CHECKING, TextIO
 
+from .errors import WorklogError
 from .inventory import find_repos, project_groups, render_repos, render_sessions, repo_state
 from .layout import Layout
 from .paths import rewrite_text_paths
@@ -41,7 +42,7 @@ def cmd_inventory(env: Env, args: argparse.Namespace, out: TextIO) -> int:
 
 def cmd_relocate(env: Env, args: argparse.Namespace, out: TextIO) -> int:
     if not env.proc_dir.is_dir():
-        raise RuntimeError(
+        raise WorklogError(
             f"relocate finds running processes through {env.proc_dir}, which is missing:"
             " it runs on Linux only"
         )
