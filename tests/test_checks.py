@@ -1,4 +1,5 @@
 import datetime as dt
+from dataclasses import replace
 from pathlib import Path
 
 from conftest import TODAY, WAITING, item_text
@@ -15,9 +16,12 @@ from worklog.refs import Catalog, Site
 from worklog.transcripts import SessionSummary
 
 
-def _item(slug, status="active", updated="2026-11-24", extra="", body="## Goal\n\nShip it.\n"):
+def _item(
+    slug, status="active", updated="2026-11-24", extra="", body="## Goal\n\nShip it.\n", linked=()
+):
     text = item_text(status=status, updated=updated, extra=extra, body=body)
-    return parse_item(text, Path(f"/w/items/gitops/{slug}.md"))
+    item = parse_item(text, Path(f"/w/items/gitops/{slug}.md"))
+    return replace(item, linked=tuple(linked))
 
 
 def _session(sid, last="2026-11-23T10:00:00Z", wis=(), prs=(), title="T"):
@@ -96,9 +100,9 @@ def test_long_state_findings_flag_open_items_over_forty_state_lines():
 
 def test_unlinked_sessions_sharing_work_items_or_prs_are_reported_oldest_first():
     items = [
-        _item("n8n", extra="ado: [117532]\nprs: [19062, 19063]\nsessions:\n- id: on-it\n"),
-        _item("certs", extra="ado: [115225]\n"),
-        _item("done", status="done", extra="ado: [117532]\n"),
+        _item("n8n", extra="work: [117532]\nprs: [19062, 19063]\n", linked=["on-it"]),
+        _item("certs", extra="work: [115225]\n"),
+        _item("done", status="done", extra="work: [117532]\n"),
     ]
     sessions = [
         _session("b", last="2026-11-23T09:00:00Z", wis=[117532], prs=[19063, 1]),
@@ -116,7 +120,7 @@ def test_unlinked_sessions_sharing_work_items_or_prs_are_reported_oldest_first()
 
 
 def test_a_session_from_the_cutoff_day_still_counts():
-    items = [_item("certs", extra="ado: [115225]\n")]
+    items = [_item("certs", extra="work: [115225]\n")]
     sessions = [_session("edge", last="2026-11-10T00:00:00Z", wis=[115225])]
     assert len(unlinked_session_findings(items, sessions, dt.date(2026, 11, 10))) == 1
 
@@ -135,8 +139,8 @@ def _worker(sid, last="2026-11-23T10:00:00Z", tools=20, cwd="/src/gitops", title
 
 def test_forgotten_session_findings_report_recent_working_sessions_on_no_item():
     items = [
-        _item("on", extra="sessions:\n- id: attached\n"),
-        _item("wi", extra="ado: [7]\n"),
+        _item("on", linked=["attached"]),
+        _item("wi", extra="work: [7]\n"),
         _item("closed", status="done", extra="prs: [9]\n"),
     ]
     sessions = [

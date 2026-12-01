@@ -50,6 +50,7 @@ def test_parse_assignment_splits_key_operator_and_value(text, expected):
         ("group=apps", "cannot set 'group'; settable keys: title, status, waiting_on"),
         ("updated=2026-11-01", "cannot set 'updated'"),
         ("sessions=x", "cannot set 'sessions'"),
+        ("ado=1", "cannot set 'ado'"),
         ("status+=active", "status is not a list; use status=value"),
         ("owner-=me", "owner is not a list; use owner=value"),
     ],
@@ -95,7 +96,7 @@ def test_title_and_status_cannot_be_emptied(key):
         ),
         ("owner=sam", "owner must be one of \\['me', 'external'\\]"),
         ("prs+=12a", "prs takes a number, <tracker>:<id> or a URL: not a reference: '12a'"),
-        ("ado=1,", "work takes a number, <tracker>:<id> or a URL: not a reference: ''"),
+        ("work=1,", "work takes a number, <tracker>:<id> or a URL: not a reference: ''"),
         ("work=gh:o/r#1", "work takes a number, <tracker>:<id> or a URL: gh:o/r#1: no tracker"),
         (
             "prs+=https://ado.example.com/DefaultCollection/p/_workitems/edit/5",
@@ -133,18 +134,18 @@ def test_list_remove_on_an_item_without_the_key_is_refused():
 
 
 def test_list_set_replaces_the_list_without_duplicates_and_empty_clears_it():
-    meta = {**BASE, "ado": [1], "blocked_by": ["apps/x"]}
-    assert _apply(meta, "ado=3,2,3", "blocked_by=", "repos=r@feat/x,r2") == {
+    meta = {**BASE, "work": [1], "blocked_by": ["apps/x"]}
+    assert _apply(meta, "work=3,2,3", "blocked_by=", "repos=r@feat/x,r2") == {
         **BASE,
         "work": [3, 2],
         "repos": ["r@feat/x", "r2"],
     }
 
 
-def test_setting_work_moves_the_old_ado_key_to_work_and_shortens_its_refs():
-    meta = {**BASE, "ado": ["ado:1", 2]}
+def test_editing_work_shortens_the_refs_it_holds():
+    meta = {**BASE, "work": ["ado:1", 2]}
     assert _apply(meta, "work+=1,3") == {**BASE, "work": [1, 2, 3]}
-    assert _apply(meta, "ado-=ado:2") == {**BASE, "work": [1]}
+    assert _apply(meta, "work-=ado:2") == {**BASE, "work": [1]}
     assert _apply(meta, "work=") == BASE
 
 
@@ -177,14 +178,14 @@ def test_list_add_of_nothing_changes_nothing():
 def test_finish_sets_updated_orders_keys_and_validates():
     meta = {"prs": [1], "updated": dt.date(2020, 1, 1), "status": "active", "title": "T"}
     meta["group"] = "gitops"
-    meta["sessions"] = [{"id": "s1"}]
+    meta["blocked_by"] = ["apps/x"]
     result = finish(meta, TODAY, "w")
     assert list(result.items()) == [
         ("title", "T"),
         ("status", "active"),
         ("group", "gitops"),
         ("prs", [1]),
-        ("sessions", [{"id": "s1"}]),
+        ("blocked_by", ["apps/x"]),
         ("updated", TODAY),
     ]
 

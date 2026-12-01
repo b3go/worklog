@@ -1,10 +1,8 @@
 """Session links: which Claude Code session worked on which item.
 
 ``sessions.tsv`` in the data directory is tracked and append-only, one line
-per link: ``<session id>\\t<group>/<slug>\\t<YYYY-MM-DD>``. Items also still
-accept the legacy ``sessions:`` frontmatter key; ``migrate-sessions`` moves
-those entries here. This module only parses and renders; ``system`` and
-``cli`` read and write the file.
+per link: ``<session id>\\t<group>/<slug>\\t<YYYY-MM-DD>``. This module only
+parses and renders; ``system`` and ``cli`` read and write the file.
 """
 
 from __future__ import annotations
@@ -83,37 +81,6 @@ def link_sessions(items: list[Item], links: Iterable[SessionLink]) -> list[Item]
         if link.session_id not in sids:
             sids.append(link.session_id)
     return [replace(i, linked=tuple(by_ref.get(i.ref, ()))) for i in items]
-
-
-def legacy_links(item: Item, today: dt.date) -> list[str]:
-    """Lines for the ``sessions:`` entries of ``item`` not yet in the file.
-
-    The date is the entry's ``started``, else ``today``.
-    """
-    lines = []
-    seen = set(item.linked)
-    for entry in item.meta.get("sessions", []):
-        if entry["id"] in seen:
-            continue
-        seen.add(entry["id"])
-        lines.append(link_line(entry["id"], item.ref, entry.get("started") or today))
-    return lines
-
-
-def without_legacy_sessions(item: Item) -> Item:
-    """``item`` without its ``sessions:`` frontmatter key."""
-    meta = {k: v for k, v in item.meta.items() if k != "sessions"}
-    return replace(item, meta=meta)
-
-
-def legacy_findings(items: list[Item]) -> list[str]:
-    """Items that still carry session ids in their frontmatter."""
-    return [
-        f"{i.ref}: {len(i.meta['sessions'])} session ids in frontmatter; "
-        "run `worklog migrate-sessions --apply`"
-        for i in items
-        if "sessions" in i.meta
-    ]
 
 
 def link_findings(known: set[str], links: list[SessionLink], errors: list[str]) -> list[str]:

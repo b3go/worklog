@@ -10,7 +10,6 @@ from dataclasses import dataclass
 
 from .items import (
     ITEM_REF,
-    LEGACY_WORK_KEY,
     OWNERS,
     WAITING_KEYS,
     WORK_KEY,
@@ -36,11 +35,9 @@ KEY_ORDER = (
     "owner",
     "revisit",
     WORK_KEY,
-    LEGACY_WORK_KEY,
     "repos",
     "prs",
     "blocked_by",
-    "sessions",
     "updated",
 )
 SLUG = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
@@ -60,13 +57,11 @@ class Assignment:
 
 
 def parse_assignment(text: str) -> Assignment:
-    """One ``key=value``, ``key+=value`` or ``key-=value`` argument; ``ado``,
-    the old name of ``work``, sets ``work``."""
+    """One ``key=value``, ``key+=value`` or ``key-=value`` argument."""
     match = _ASSIGNMENT.fullmatch(text)
     if not match:
         raise ItemError(f"not key=value, key+=value or key-=value: {text!r}")
     key, op, value = match.groups()
-    key = WORK_KEY if key == LEGACY_WORK_KEY else key
     if key not in SETTABLE:
         raise ItemError(f"cannot set {key!r}; settable keys: {', '.join(SETTABLE)}")
     if op != "=" and key not in LIST_KEYS:
@@ -118,10 +113,7 @@ def _elements(key: str, raw: str, catalog: Catalog) -> list:
 
 
 def _current(meta: dict, key: str, catalog: Catalog) -> list:
-    """The list under ``key``, refs in their shortest form; work items under
-    ``ado`` move to ``work``."""
-    if key == WORK_KEY and LEGACY_WORK_KEY in meta:
-        meta[WORK_KEY] = meta.pop(LEGACY_WORK_KEY)
+    """The list under ``key``, refs in their shortest form."""
     current = list(meta.get(key, []))
     if key not in REF_KINDS:
         return current

@@ -71,8 +71,8 @@ refuses a commit that:
 
 - mixes worklog data (paths under `items/`, and `sessions.tsv`) with any
   other path: commit items with `worklog commit`, other files separately.
-  `sessions.tsv` may go on its own or with one item, which is how `attach`,
-  `new --session` and `migrate-sessions` commit;
+  `sessions.tsv` may go on its own or with one item, which is how `attach` and
+  `new --session` commit;
 - spans more than one item (`items/<group>/<slug>.md` plus
   `items/<group>/<slug>/**`, or the same under `items/_done/`), unless
   `WORKLOG_ALLOW_MULTI=1` is set, for bulk triage;

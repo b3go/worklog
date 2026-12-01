@@ -44,7 +44,7 @@ def test_status_line_of_a_parked_item_with_and_without_revisit():
 
 def test_show_prints_title_status_blockers_ids_file_and_the_state_section():
     item = _item(
-        extra="ado: [1, 2]\nprs: [7]\nrepos: [r@feat/x, s]\nblocked_by: [gitops/a, gitops/b]\n",
+        extra="work: [1, 2]\nprs: [7]\nrepos: [r@feat/x, s]\nblocked_by: [gitops/a, gitops/b]\n",
         body=BODY,
     )
     items = [item, _item("a"), _item("b", status="done")]

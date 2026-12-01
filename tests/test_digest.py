@@ -1,4 +1,5 @@
 import datetime as dt
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -156,13 +157,12 @@ def test_parse_digest_without_valid_header_lines_is_none(text):
 
 def _item(slug, sessions="", owner=""):
     extra = ""
-    if sessions:
-        extra += f"sessions:\n- id: {sessions}\n  started: 2026-11-20\n"
     status = "active"
     if owner:
         status = "waiting"
         extra += f"owner: {owner}\n"
-    return parse_item(item_text(status=status, extra=extra), Path(f"/w/items/gitops/{slug}.md"))
+    item = parse_item(item_text(status=status, extra=extra), Path(f"/w/items/gitops/{slug}.md"))
+    return replace(item, linked=(sessions,) if sessions else ())
 
 
 def _digest(when="2026-11-24 06:02", counts="4 (2 PRs merged, 1 WIP, 1 due)", body=""):

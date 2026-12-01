@@ -1,9 +1,8 @@
-"""``new``, ``set``, ``show``, ``ready``, ``migrate-sessions`` and the
+"""``new``, ``set``, ``show``, ``ready`` and the
 ``sessions.tsv`` readers, through ``main``."""
 
 import json
 import shutil
-from types import SimpleNamespace
 
 import pytest
 from conftest import item_text, write_item
@@ -31,7 +30,7 @@ def _no_git(env):
 def test_new_writes_the_item_from_the_template_and_commits_it(env):
     write_layout(env)
     git = _fake_git(env, _ok(), _ok())
-    code, out = run(env, "new", "gitops/kube", "--title", "Kubelogin", "--ado", "1, 2")
+    code, out = run(env, "new", "gitops/kube", "--title", "Kubelogin", "--work", "1, 2")
     assert (code, out) == (0, "created items/gitops/kube.md\nchore(gitops/kube): new item\n")
     assert (env.items_dir / "gitops" / "kube.md").read_text(encoding="utf-8") == (
         "---\ntitle: Kubelogin\nstatus: active\ngroup: gitops\nwork: [1, 2]\n"
@@ -339,27 +338,41 @@ def test_stop_leaves_a_session_linked_in_sessions_tsv_alone(env):
 
 def test_index_counts_sessions_from_sessions_tsv(env):
     write_layout(env)
-    write_item(env.items_dir, "kube", extra="sessions:\n- id: s0\n")
-    (env.worklog_dir / "sessions.tsv").write_text("s1\tgitops/kube\t2026-11-20\n")
+    write_item(env.items_dir, "kube")
+    (env.worklog_dir / "sessions.tsv").write_text(
+        "s0\tgitops/kube\t2026-11-19\ns1\tgitops/kube\t2026-11-20\n"
+    )
     run(env, "index")
     assert "| 2 | – | 2026-11-24 |" in (env.worklog_dir / "INDEX.md").read_text(encoding="utf-8")
 
 
-def test_check_reports_legacy_sessions_unknown_blockers_and_bad_session_links(env):
+def test_check_reports_unknown_blockers_and_bad_session_links(env):
     write_layout(env)
-    write_item(
-        env.items_dir, "kube", extra="ado: [7]\nblocked_by: [gitops/gone]\nsessions:\n- id: s0\n"
-    )
+    write_item(env.items_dir, "kube", extra="work: [7]\nblocked_by: [gitops/gone]\n")
     (env.worklog_dir / "sessions.tsv").write_text(
         "s1\tgitops/kube\t2026-11-20\nbroken line\ns2\tapps/nope\t2026-11-20\n"
     )
-    assert run(env, "check", "--no-ado") == (
+    assert run(env, "check", "--no-trackers") == (
         0,
         "gitops/kube: blocked_by names unknown item gitops/gone\n"
-        "gitops/kube: 1 session ids in frontmatter; run `worklog migrate-sessions --apply`\n"
         "sessions.tsv line 2: needs 3 tab-separated fields: 'broken line'\n"
         "sessions.tsv: links sessions to unknown item apps/nope\n"
-        "4 findings\n",
+        "3 findings\n",
+    )
+
+
+def test_check_reports_an_item_with_a_removed_key_as_broken_naming_the_key(env):
+    write_layout(env)
+    write_item(env.items_dir, "old", extra="ado: [7]\n")
+    write_item(env.items_dir, "older", extra="sessions:\n- id: s0\n")
+    path = env.items_dir / "gitops"
+    assert run(env, "check", "--no-trackers") == (
+        0,
+        f"broken item: {path / 'old.md'}: key 'ado' is no longer supported: "
+        "it was renamed to 'work'\n"
+        f"broken item: {path / 'older.md'}: key 'sessions' is no longer supported: "
+        "session links live in sessions.tsv\n"
+        "2 findings\n",
     )
 
 
@@ -368,110 +381,18 @@ def test_check_counts_a_broken_item_as_known_for_blockers_and_links(env):
     write_item(env.items_dir, "kube", extra="blocked_by: [gitops/bad]\n")
     (env.items_dir / "gitops" / "bad.md").write_text("broken")
     (env.worklog_dir / "sessions.tsv").write_text("s1\tgitops/bad\t2026-11-20\n")
-    out = run(env, "check", "--no-ado")[1]
+    out = run(env, "check", "--no-trackers")[1]
     assert out.splitlines()[1:] == ["1 findings"]
 
 
 def test_digest_counts_the_new_kinds_of_findings(env):
     write_layout(env)
-    write_item(
-        env.items_dir, "kube", extra="ado: [7]\nblocked_by: [gitops/gone]\nsessions:\n- id: s0\n"
-    )
+    write_item(env.items_dir, "kube", extra="work: [7]\nblocked_by: [gitops/gone]\n")
     (env.worklog_dir / "sessions.tsv").write_text("bad\n")
     env.tracker_session = lambda name: (_ for _ in ()).throw(WorklogError("offline"))
     assert run(env, "digest")[0] == 0
-    assert "(1 unknown blocker, 1 legacy sessions, 1 session links, 1 tracker failed)" in (
+    assert "(1 unknown blocker, 1 session links, 1 tracker failed)" in (
         env.digest_file.read_text(encoding="utf-8")
-    )
-
-
-# ------------------------------------------------------- migrate-sessions
-
-
-LEGACY = "sessions:\n- id: s0\n  rc: r0\n  started: 2026-11-20\n- id: s1\n"
-
-
-def _legacy(env):
-    write_layout(env)
-    a = write_item(env.items_dir, "a", extra=LEGACY)
-    b = write_item(env.items_dir / "_done", "b", status="done", extra="sessions:\n- id: s2\n")
-    c = write_item(env.items_dir, "c")
-    return a, b, c
-
-
-def test_migrate_dry_run_reports_links_and_saved_lines_and_changes_nothing(env):
-    _legacy(env)
-    _no_git(env)
-    before = tree(env.worklog_dir)
-    assert run(env, "migrate-sessions") == (
-        0,
-        "items/gitops/a.md: 2 links, 5 fewer lines\n"
-        "items/_done/gitops/b.md: 1 links, 2 fewer lines\n"
-        "would move (pass --apply) 3 links from 2 items; 7 fewer lines\n",
-    )
-    assert tree(env.worklog_dir) == before
-
-
-def test_migrate_apply_moves_the_links_strips_the_key_and_commits_each_item(env):
-    a, b, c = _legacy(env)
-    untouched = c.read_text(encoding="utf-8")
-    git = _fake_git(env, _ok(), _ok(), _ok(), _ok())
-    code, out = run(env, "migrate-sessions", "--apply")
-    assert (code, out.splitlines()[-1]) == (0, "moved 3 links from 2 items; 7 fewer lines")
-    assert _tsv(env) == (
-        "s0\tgitops/a\t2026-11-20\ns1\tgitops/a\t2026-11-24\ns2\tgitops/b\t2026-11-24\n"
-    )
-    assert a.read_text(encoding="utf-8") == item_text()
-    assert b.read_text(encoding="utf-8") == item_text(status="done")
-    assert c.read_text(encoding="utf-8") == untouched
-    header = "chore(gitops/a): move session links to sessions.tsv"
-    assert git.calls[1][1] == ["commit", "-m", header, "--", "items/gitops/a.md", "sessions.tsv"]
-    assert git.calls[3][1][-2:] == ["items/_done/gitops/b.md", "sessions.tsv"]
-
-
-def test_migrate_apply_twice_finds_nothing_left_and_keeps_every_session_attached(env):
-    _legacy(env)
-    _no_git(env)
-    assert run(env, "migrate-sessions", "--apply", "--no-commit")[0] == 0
-    links = _tsv(env)
-    assert run(env, "migrate-sessions", "--apply") == (
-        0,
-        "moved 0 links from 0 items; 0 fewer lines\n",
-    )
-    assert _tsv(env) == links
-    assert run(env, "attach", "a", "--session", "s1") == (
-        0,
-        "s1 is already attached to gitops/a; nothing written\n",
-    )
-
-
-def test_migrate_after_a_crash_between_link_and_strip_adds_no_duplicate_links(env):
-    _legacy(env)
-    (env.worklog_dir / "sessions.tsv").write_text("s0\tgitops/a\t2026-11-20\n")
-    _no_git(env)
-    assert run(env, "migrate-sessions", "--apply", "--no-commit")[1].splitlines()[0] == (
-        "items/gitops/a.md: 1 links, 5 fewer lines"
-    )
-    assert _tsv(env).count("s0\t") == 1
-
-
-def test_migrate_stops_at_the_first_failed_commit(env):
-    a, b, _ = _legacy(env)
-    _fake_git(env, SimpleNamespace(returncode=128, stdout="", stderr="fatal: nope\n"))
-    code, out = run(env, "migrate-sessions", "--apply")
-    assert (code, out.splitlines()[-2:]) == (1, ["git add failed:", "fatal: nope"])
-    assert (
-        "sessions" in a.read_text(encoding="utf-8"),
-        "sessions" in b.read_text(encoding="utf-8"),
-    ) == (False, True)
-
-
-def test_migrate_warns_about_broken_items_it_cannot_migrate(env):
-    write_layout(env)
-    (env.items_dir / "gitops").mkdir()
-    (env.items_dir / "gitops" / "bad.md").write_text("broken")
-    assert run(env, "migrate-sessions")[1].splitlines()[0] == (
-        "warning: 1 broken item file ignored: gitops/bad; run `worklog check`"
     )
 
 
@@ -503,27 +424,20 @@ def test_precommit_refuses_a_staged_sessions_tsv_with_bad_lines(git_worklog):
 
 
 @NEEDS_GIT
-def test_new_attach_and_migrate_each_commit_only_their_own_paths_in_a_real_repo(git_worklog):
+def test_new_and_attach_each_commit_only_their_own_paths_in_a_real_repo(git_worklog):
     env = git_worklog
     write_layout(env)
-    write_item(env.items_dir, "old", extra="sessions:\n- id: s0\n")
+    write_item(env.items_dir, "old")
     _git_out(env, "add", "-A")
     _git_out(env, "commit", "-q", "-m", "seed")
     assert run(env, "new", "gitops/kube", "--title", "K", "--session", "s1")[0] == 0
     assert run(env, "attach", "old", "--session", "s2")[0] == 0
-    assert run(env, "migrate-sessions", "--apply")[0] == 0
     commits = [
-        _git_out(env, "show", "--name-only", "--format=%s", f"HEAD~{n}").split() for n in (2, 1, 0)
+        _git_out(env, "show", "--name-only", "--format=%s", f"HEAD~{n}").split() for n in (1, 0)
     ]
     assert commits == [
         ["chore(gitops/kube):", "new", "item", "items/gitops/kube.md", "sessions.tsv"],
         ["chore(gitops/old):", "attach", "session", "s2", "sessions.tsv"],
-        [
-            "chore(gitops/old):", "move", "session", "links", "to", "sessions.tsv",
-            "items/gitops/old.md", "sessions.tsv",
-        ],
-    ]  # fmt: skip
+    ]
     assert _git_out(env, "status", "--porcelain") == ""
-    assert _tsv(env) == (
-        "s1\tgitops/kube\t2026-11-24\ns2\tgitops/old\t2026-11-24\ns0\tgitops/old\t2026-11-24\n"
-    )
+    assert _tsv(env) == "s1\tgitops/kube\t2026-11-24\ns2\tgitops/old\t2026-11-24\n"

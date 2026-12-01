@@ -30,8 +30,8 @@ CATALOG = Catalog(
 )
 
 
-def _item(slug, status="active", work="", prs="", owner="", key="work"):
-    extra = (f"{key}: [{work}]\n" if work else "") + (f"prs: [{prs}]\n" if prs else "")
+def _item(slug, status="active", work="", prs="", owner=""):
+    extra = (f"work: [{work}]\n" if work else "") + (f"prs: [{prs}]\n" if prs else "")
     extra += f"owner: {owner}\n" if owner else ""
     return parse_item(item_text(status=status, extra=extra), Path(f"/w/items/gitops/{slug}.md"))
 
@@ -44,8 +44,8 @@ def _wi(ref, state, raw="x"):
     return WorkItem(ref, state, raw, "")
 
 
-def test_item_refs_reads_work_or_its_old_name_ado_and_prs():
-    item = _item("a", work="1, 'gh:o/r#2'", prs="'gh:o/r#3', 4", key="ado")
+def test_item_refs_reads_work_and_prs():
+    item = _item("a", work="1, 'gh:o/r#2'", prs="'gh:o/r#3', 4")
     assert (item_refs(item, WORK, "ado"), item_refs(item, PR, "ado")) == (
         [_ado(1), Ref("gh", 2, "o/r")],
         [Ref("gh", 3, "o/r"), _ado(4)],
@@ -203,7 +203,7 @@ def test_finished_item_findings_flags_open_items_whose_work_items_are_all_finish
         _item("no-work"),
         _item("not-asked", work="1, 8"),
         _item("already-done", status="done", work="1"),
-        _item("waiting-finished", status="waiting", work="2", key="ado"),
+        _item("waiting-finished", status="waiting", work="2"),
         _item("parked-finished", status="parked", work="2"),
         _item("mine-finished", status="waiting", work="2", owner="me"),
         _item("mine-unknown-id", status="waiting", work="9", owner="me"),

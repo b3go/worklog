@@ -82,13 +82,11 @@ from .hook import (
 )
 from .items import (
     DONE_DIR,
-    LEGACY_WORK_KEY,
     OPEN_STATUSES,
     Item,
     ItemError,
     blocker_findings,
     broken_warning,
-    changed_lines,
     close_checklist,
     close_item,
     find_item,
@@ -99,7 +97,6 @@ from .items import (
     render_index,
     render_item,
     unclosed_done_findings,
-    with_work_key,
 )
 from .layout import Layout, LayoutError, load_layout, with_config, workspace
 from .layout_commands import register as register_layout_commands
@@ -123,13 +120,10 @@ from .lookups import Lookup, look_up, lookup_findings, ref_findings, wanted
 from .precommit import SESSIONS_PATH, item_file, precommit_reasons
 from .sessions import (
     SESSIONS_FILE,
-    legacy_findings,
-    legacy_links,
     link_findings,
     link_line,
     link_sessions,
     parse_links,
-    without_legacy_sessions,
 )
 from .setup import (
     ERROR,
@@ -466,7 +460,6 @@ def _local_findings(env: Env, items: list[Item], broken: list, days: int) -> lis
     findings += labelled("long state", long_state_findings(items))
     known = _known(items, broken)
     findings += labelled("unknown blocker", blocker_findings(items, known))
-    findings += labelled("legacy sessions", legacy_findings(items))
     findings += labelled("bad refs", ref_findings(items, catalog))
     links, bad_links = _links(env)
     findings += labelled("session links", link_findings(known, links, bad_links))
@@ -833,63 +826,6 @@ def cmd_ready(env: Env, args: argparse.Namespace, out: TextIO) -> int:
     return 0
 
 
-MIGRATE_MESSAGE = "move session links to sessions.tsv"
-
-
-def cmd_migrate_sessions(env: Env, args: argparse.Namespace, out: TextIO) -> int:
-    """Move the ``sessions:`` entries of every item into ``sessions.tsv``,
-    one commit per item; a dry run unless ``--apply``."""
-    items, broken = _load(env)
-    _warn_broken(broken, out)
-    moved = saved = 0
-    todo = [i for i in items if "sessions" in i.meta]
-    for item in todo:
-        file = item_paths(item)[0]
-        before = (env.worklog_dir / file).read_text(encoding="utf-8")
-        after = render_item(without_legacy_sessions(item))
-        lines = legacy_links(item, env.today)
-        fewer = before.count("\n") - after.count("\n")
-        moved, saved = moved + len(lines), saved + fewer
-        print(f"{file}: {len(lines)} links, {fewer} fewer lines", file=out)
-        if not args.apply:
-            continue
-        append_text(env.worklog_dir / SESSIONS_FILE, "".join(lines))
-        env.write_file(env.worklog_dir / file, after)
-        paths = [file, SESSIONS_FILE]
-        code = 0 if args.no_commit else _commit(env, item, MIGRATE_MESSAGE, "chore", out, paths)
-        if code:
-            return code
-    verb = "moved" if args.apply else "would move (pass --apply)"
-    print(f"{verb} {moved} links from {len(todo)} items; {saved} fewer lines", file=out)
-    return 0
-
-
-MIGRATE_WORK_MESSAGE = "rename ado: to work:"
-
-
-def cmd_migrate(env: Env, args: argparse.Namespace, out: TextIO) -> int:
-    """Rename the ``ado:`` key of every item to ``work:``, one commit per
-    item; a dry run unless ``--apply``."""
-    items, broken = _load(env)
-    _warn_broken(broken, out)
-    todo = [i for i in items if LEGACY_WORK_KEY in i.meta]
-    for item in todo:
-        file = item_paths(item)[0]
-        before = (env.worklog_dir / file).read_text(encoding="utf-8")
-        after = render_item(with_work_key(item))
-        changed = changed_lines(before, after)
-        print(f"{file}: {changed} lines change", file=out)
-        if not args.apply:
-            continue
-        env.write_file(env.worklog_dir / file, after)
-        code = 0 if args.no_commit else _commit_item(env, item, MIGRATE_WORK_MESSAGE, "chore", out)
-        if code:
-            return code
-    verb = "renamed" if args.apply else "would rename (pass --apply)"
-    print(f"{verb} ado: to work: in {len(todo)} items", file=out)
-    return 0
-
-
 def cmd_config(env: Env, args: argparse.Namespace, out: TextIO) -> int:
     """Print the effective config; ``--check`` also looks for what would stop
     it from working (layout, login prerequisites) and exits 2 on any."""
@@ -922,7 +858,7 @@ def _add_item_commands(sub: argparse._SubParsersAction) -> None:
     new.add_argument("--next-check", help="waiting items: YYYY-MM-DD")
     new.add_argument("--owner", choices=("me", "external"), help="waiting items: whose move")
     new.add_argument("--revisit", help="parked items: YYYY-MM-DD")
-    new.add_argument("--work", "--ado", help="work item ids, refs or URLs, comma-separated")
+    new.add_argument("--work", help="work item ids, refs or URLs, comma-separated")
     new.add_argument("--repos", help="repo or repo@branch, comma-separated")
     new.add_argument("--prs", help="open PR ids, refs or URLs, comma-separated")
     new.add_argument("--blocked-by", help="group/slug, comma-separated")
@@ -1137,10 +1073,7 @@ def build_parser(layout_commands: bool = False) -> tuple[argparse.ArgumentParser
     close.add_argument("--no-commit", action="store_true", help="move the item, do not commit")
     check = sub.add_parser("check", help="stale items, unlinked sessions, finished work, PRs")
     check.add_argument(
-        "--no-trackers",
-        "--no-ado",
-        action="store_true",
-        help="skip the work item and PR lookups",
+        "--no-trackers", action="store_true", help="skip the work item and PR lookups"
     )
     check.add_argument("--days", type=int, default=CHECK_DAYS, help="session look-back window")
     sub.add_parser("digest", help="run the full check and write .state/digest.md")
@@ -1154,17 +1087,6 @@ def build_parser(layout_commands: bool = False) -> tuple[argparse.ArgumentParser
     sub.add_parser("precommit", help="commit guard for the pre-commit hook")
     sub.add_parser("session-start", help="SessionStart hook (reads hook JSON on stdin)")
     sub.add_parser("stop", help="Stop hook: ledger, auto-attach, else remind once")
-    migrate = sub.add_parser(
-        "migrate-sessions", help="move sessions: entries to sessions.tsv (dry run by default)"
-    )
-    migrate.add_argument("--apply", action="store_true")
-    migrate.add_argument("--no-commit", action="store_true", help="write, do not commit")
-    migrate_work = sub.add_parser(
-        "migrate", help="rename ado: to work: in every item (dry run by default)"
-    )
-    migrate_work.add_argument("what", choices=("work",), help="what to migrate")
-    migrate_work.add_argument("--apply", action="store_true")
-    migrate_work.add_argument("--no-commit", action="store_true", help="write, do not commit")
     config = sub.add_parser("config", help="print the effective config, without secrets")
     config.add_argument("--check", action="store_true", help="validate it; exit 2 on problems")
     commands = dict(COMMANDS)
@@ -1189,8 +1111,6 @@ COMMANDS = {
     "set": cmd_set,
     "show": cmd_show,
     "ready": cmd_ready,
-    "migrate-sessions": cmd_migrate_sessions,
-    "migrate": cmd_migrate,
     "config": cmd_config,
 }
 

@@ -1,5 +1,3 @@
-import datetime as dt
-from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -9,13 +7,10 @@ from worklog.errors import WorklogError
 from worklog.items import parse_item
 from worklog.sessions import (
     SessionLink,
-    legacy_findings,
-    legacy_links,
     link_findings,
     link_line,
     link_sessions,
     parse_links,
-    without_legacy_sessions,
 )
 
 
@@ -75,43 +70,6 @@ def test_link_sessions_gives_each_item_its_sessions_in_file_order_once():
     linked = link_sessions(items, links)
     assert [i.linked for i in linked] == [("s2", "s1"), ()]
     assert [i.meta for i in linked] == [i.meta for i in items]
-
-
-def test_legacy_links_use_started_else_today_and_skip_linked_and_repeated_ids():
-    item = _item(extra="sessions:\n- id: s0\n  started: 2026-11-20\n- id: s1\n- id: s0\n- id: s2\n")
-    item = replace(item, linked=("s2",))
-    assert legacy_links(item, TODAY) == [
-        "s0\tgitops/kube\t2026-11-20\n",
-        "s1\tgitops/kube\t2026-11-24\n",
-    ]
-
-
-def test_legacy_links_of_an_item_without_sessions_are_none():
-    assert legacy_links(_item(), TODAY) == []
-
-
-def test_without_legacy_sessions_drops_only_the_sessions_key():
-    item = _item(extra="ado: [1]\nsessions:\n- id: s0\n")
-    assert without_legacy_sessions(item).meta == {
-        "title": "Kubelogin client",
-        "status": "active",
-        "group": "gitops",
-        "updated": dt.date(2026, 11, 24),
-        "ado": [1],
-    }
-    assert "sessions" in item.meta
-
-
-def test_legacy_findings_name_every_item_with_a_sessions_key_even_an_empty_one():
-    items = [
-        _item("a", extra="sessions:\n- id: s0\n- id: s1\n"),
-        _item("b", extra="sessions: []\n"),
-        _item("c"),
-    ]
-    assert legacy_findings(items) == [
-        "gitops/a: 2 session ids in frontmatter; run `worklog migrate-sessions --apply`",
-        "gitops/b: 0 session ids in frontmatter; run `worklog migrate-sessions --apply`",
-    ]
 
 
 def test_link_findings_report_bad_lines_then_each_unknown_item_once():

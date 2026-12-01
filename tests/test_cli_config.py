@@ -172,7 +172,7 @@ def test_run_passes_the_loaded_config_to_the_commands(env, monkeypatch, capsys):
     for slug in ("a", "b"):
         write_item(env.items_dir, slug)
     monkeypatch.setenv("WORKLOG_DATA", str(env.worklog_dir))
-    _run(monkeypatch, env, "wip_limit = 1\n", "check", "--no-ado")
+    _run(monkeypatch, env, "wip_limit = 1\n", "check", "--no-trackers")
     assert cli.run() == 0
     assert "2 active items (limit 1)" in capsys.readouterr().out
 
@@ -277,7 +277,7 @@ def test_check_asks_the_configured_tracker_and_judges_by_its_finished_states(env
         }
     )
     _tracker_env(env, session)
-    write_item(env.items_dir, "fin", extra="ado: [7]\nprs: [11]\n")
+    write_item(env.items_dir, "fin", extra="work: [7]\nprs: [11]\n")
     assert run(env, "check", "--days", "0") == (
         0,
         "gitops/fin: all work items finished (7 Fertig); close it with `worklog close gitops/fin`\n"
@@ -289,7 +289,7 @@ def test_check_asks_the_configured_tracker_and_judges_by_its_finished_states(env
 def test_check_without_a_tracker_reports_each_ref_and_never_logs_in(env):
     write_layout(env)
     _configure(env, "wip_limit = 3\n")
-    write_item(env.items_dir, "fin", extra="ado: [7]\nprs: ['gh:o/r#2']\n")
+    write_item(env.items_dir, "fin", extra="work: [7]\nprs: ['gh:o/r#2']\n")
 
     def no_login(name):
         raise AssertionError("must not log in")
@@ -306,7 +306,7 @@ def test_check_without_a_tracker_reports_each_ref_and_never_logs_in(env):
 def test_digest_without_a_tracker_counts_the_refs_it_cannot_look_up(env):
     write_layout(env)
     _configure(env, "wip_limit = 3\n")
-    write_item(env.items_dir, "fin", extra="ado: [7]\n")
+    write_item(env.items_dir, "fin", extra="work: [7]\n")
     env.now = lambda: DIGEST_NOW
     assert run(env, "digest")[1].endswith("findings: 1 (1 bad refs)\n")
 
@@ -314,7 +314,7 @@ def test_digest_without_a_tracker_counts_the_refs_it_cannot_look_up(env):
 def test_the_default_session_logs_in_as_the_config_says(env):
     write_layout(env)
     _configure(env, TRACKER)
-    write_item(env.items_dir, "fin", extra="ado: [7]\n")
+    write_item(env.items_dir, "fin", extra="work: [7]\n")
     env.environ = {}
     assert run(env, "check", "--days", "0") == (
         2,

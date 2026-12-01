@@ -134,8 +134,7 @@ entries.
 
 ## Session ledger
 
-A session counts as attached when `sessions.tsv` or a legacy `sessions:`
-key links it to an item.
+A session counts as attached when `sessions.tsv` links it to an item.
 
 `.state/` in the data directory is untracked and per machine: it records what
 this machine's sessions did, not the work streams.

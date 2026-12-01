@@ -29,8 +29,9 @@ updated: 2026-11-24
 ## Decisions & gotchas
 ```
 
-Unknown keys are rejected. `ado:` is the old name of `work:` and is still
-read; an item may not have both (`worklog migrate work` renames it). Create
+Unknown keys are rejected, and so are two keys earlier versions wrote: an
+item with `ado:` (now `work:`) or `sessions:` (now `sessions.tsv`) does not
+parse, and the error names the key and says it is no longer supported. Create
 and change items with `worklog new` and `worklog set` rather than by editing
 the frontmatter by hand; the body is edited by hand.
 
@@ -38,9 +39,7 @@ Sessions are not in the frontmatter. `sessions.tsv` in the data directory
 (tracked, append-only) links them, one line each:
 `<session id><TAB><group>/<slug><TAB><YYYY-MM-DD>`. `attach` and
 `new --session` append to it; the hooks, `check`, `digest` and `index` read
-it. A legacy `sessions:` key (entries with `id`, and optionally `rc` and
-`started`) still parses and counts as attached; `check` reports each item
-that has one, and `worklog migrate-sessions` moves them.
+it.
 
 `blocked_by` lists other items as `group/slug`. A blocker blocks while its
 status is not `done`. A ref that names no item blocks nothing and is a
@@ -163,7 +162,7 @@ worklog ready
 
 `new <group>/<slug>` writes `items/<group>/<slug>.md` with the three body
 headings and empty sections, `status: active` unless `--status` says `waiting`
-or `parked`, and `updated` today. `--work` (or `--ado`), `--repos`, `--prs` and
+or `parked`, and `updated` today. `--work`, `--repos`, `--prs` and
 `--blocked-by` take comma lists; `--waiting-on`, `--next-check`, `--owner` and
 `--revisit` set those keys. The group must exist (see [Groups and
 roots](configuration.md#groups-and-roots)), the slug be lower case with dashes,
@@ -172,8 +171,7 @@ links the session, and the item (with `sessions.tsv`) is committed as
 `chore(<group>/<slug>): new item` unless `--no-commit`.
 
 `set <item> key=value ...` changes `title`, `status`, `waiting_on`,
-`next_check`, `owner`, `revisit`, `work`, `prs`, `repos` and `blocked_by`
-(`ado` sets `work`, and an item's `ado:` key becomes `work:` when it does):
+`next_check`, `owner`, `revisit`, `work`, `prs`, `repos` and `blocked_by`:
 
 - `key=value` sets a key; `key=` removes an optional key. A list key takes
   `key=a,b` (replace), `key+=a,b` (add; present values are skipped) and

@@ -18,21 +18,13 @@ REQUIRED_KEYS = ("title", "status", "group", "updated")
 WAITING_KEYS = ("waiting_on", "next_check")
 OWNERS = ("me", "external")
 WIP_LIMIT = 3
-# ``work`` lists work items; ``ado`` is its old name and still read.
 WORK_KEY = "work"
-LEGACY_WORK_KEY = "ado"
-OPTIONAL_KEYS = (
-    WORK_KEY,
-    LEGACY_WORK_KEY,
-    "repos",
-    "prs",
-    "blocked_by",
-    "sessions",
-    "owner",
-    "revisit",
-    *WAITING_KEYS,
-)
-SESSION_KEYS = ("id", "rc", "started")
+OPTIONAL_KEYS = (WORK_KEY, "repos", "prs", "blocked_by", "owner", "revisit", *WAITING_KEYS)
+# Keys earlier versions wrote; a file that still has one fails to parse.
+REMOVED_KEYS = {
+    "ado": f"it was renamed to '{WORK_KEY}'",
+    "sessions": "session links live in sessions.tsv",
+}
 STALE_AFTER_DAYS = 7
 STATE_HEADING = "## State & next steps"
 DECISIONS_HEADING = "## Decisions & gotchas"
@@ -98,10 +90,8 @@ class Item:
         return f"{self.group_dir}/{self.slug}"
 
     def session_ids(self) -> list[str]:
-        """Sessions from ``sessions.tsv`` (``linked``) and the legacy
-        ``sessions:`` key, each once."""
-        legacy = [s["id"] for s in self.meta.get("sessions", [])]
-        return [*legacy, *(s for s in self.linked if s not in legacy)]
+        """The sessions ``sessions.tsv`` links to the item."""
+        return list(self.linked)
 
 
 def split_frontmatter(text: str, where: str) -> tuple[dict, str]:
@@ -135,22 +125,8 @@ def _check_ref_list(meta: dict, key: str, where: str) -> None:
 
 
 def work_values(meta: dict) -> list:
-    """The stored work item refs, under ``work`` or its old name ``ado``."""
-    return meta.get(WORK_KEY, meta.get(LEGACY_WORK_KEY, []))
-
-
-def _check_sessions(meta: dict, where: str) -> None:
-    sessions = meta.get("sessions", [])
-    if not isinstance(sessions, list):
-        raise ItemError(f"{where}: sessions must be a list")
-    for entry in sessions:
-        if not isinstance(entry, dict) or not isinstance(entry.get("id"), str):
-            raise ItemError(f"{where}: every session needs a string id")
-        unknown = sorted(set(entry) - set(SESSION_KEYS))
-        if unknown:
-            raise ItemError(f"{where}: unknown session keys {unknown}")
-        if "started" in entry:
-            _as_date(entry["started"], where, "sessions.started")
+    """The stored work item refs."""
+    return meta.get(WORK_KEY, [])
 
 
 def _check_waiting(meta: dict, where: str) -> None:
@@ -185,8 +161,15 @@ def missing_revisit(item: Item) -> bool:
     return item.status == "parked" and "revisit" not in item.meta
 
 
+def _reject_removed_keys(meta: dict, where: str) -> None:
+    for key, advice in REMOVED_KEYS.items():
+        if key in meta:
+            raise ItemError(f"{where}: key '{key}' is no longer supported: {advice}")
+
+
 def validate(meta: dict, where: str) -> None:
     """Raise ``ItemError`` unless ``meta`` follows the item schema."""
+    _reject_removed_keys(meta, where)
     unknown = sorted(set(meta) - set(REQUIRED_KEYS) - set(OPTIONAL_KEYS))
     if unknown:
         raise ItemError(f"{where}: unknown keys {unknown}")
@@ -199,9 +182,7 @@ def validate(meta: dict, where: str) -> None:
         if not isinstance(meta[key], str) or not meta[key].strip():
             raise ItemError(f"{where}: {key} must be a non-empty string")
     _as_date(meta["updated"], where, "updated")
-    if WORK_KEY in meta and LEGACY_WORK_KEY in meta:
-        raise ItemError(f"{where}: both work and ado; ado is the old name of work, keep one")
-    for key in (WORK_KEY, LEGACY_WORK_KEY, "prs"):
+    for key in (WORK_KEY, "prs"):
         _check_ref_list(meta, key, where)
     repos = meta.get("repos", [])
     if not isinstance(repos, list) or not all(isinstance(r, str) for r in repos):
@@ -211,7 +192,6 @@ def validate(meta: dict, where: str) -> None:
         isinstance(r, str) and ITEM_REF.fullmatch(r) for r in blocked_by
     ):
         raise ItemError(f"{where}: blocked_by must be a list of group/slug")
-    _check_sessions(meta, where)
     _check_waiting(meta, where)
 
 
@@ -500,16 +480,3 @@ def render_index(
         lines += ["", "## Broken items", ""]
         lines += [f"- {b.name}: {b.message}" for b in broken]
     return "\n".join(lines) + "\n"
-
-
-def with_work_key(item: Item) -> Item:
-    """``item`` with its ``ado:`` key renamed to ``work:`` in the same place."""
-    meta = {WORK_KEY if k == LEGACY_WORK_KEY else k: v for k, v in item.meta.items()}
-    return replace(item, meta=meta)
-
-
-def changed_lines(before: str, after: str) -> int:
-    """How many lines differ between two texts, position by position."""
-    old, new = before.splitlines(), after.splitlines()
-    longer = max(len(old), len(new))
-    return sum(1 for i in range(longer) if old[i : i + 1] != new[i : i + 1])
