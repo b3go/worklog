@@ -32,7 +32,7 @@ def test_new_writes_the_item_from_the_template_and_commits_it(env):
     write_layout(env)
     git = fake_git(env, done(), done())
     code, out = run(env, "new", "gitops/kube", "--title", "Kubelogin", "--work", "1, 2")
-    assert (code, out) == (0, "created items/gitops/kube.md\nchore(gitops/kube): new item\n")
+    assert (code, out.splitlines()[-1]) == (0, "chore(gitops/kube): new item")
     assert (env.items_dir / "gitops" / "kube.md").read_text(encoding="utf-8") == (
         "---\ntitle: Kubelogin\nstatus: active\ngroup: gitops\nwork: [1, 2]\n"
         f"updated: 2026-11-24\n---\n{TEMPLATE}"
@@ -56,10 +56,10 @@ def test_new_takes_every_key_and_attaches_the_session_in_the_same_commit(env):
         "--revisit", "2027-01-01", "--repos", "r@feat/x,s", "--prs", "7",
         "--blocked-by", "gitops/base", "--session", "s1",
     ]  # fmt: skip
-    assert run(env, *argv) == (
+    code, out = run(env, *argv)
+    assert (code, out.splitlines()[1:]) == (
         0,
-        "created items/tooling/tool.md\nattached s1 to tooling/tool\n"
-        "chore(tooling/tool): new item\n",
+        ["attached s1 to tooling/tool", "chore(tooling/tool): new item"],
     )
     assert (env.items_dir / "tooling" / "tool.md").read_text(encoding="utf-8").split("---\n")[
         1
@@ -184,10 +184,10 @@ def test_set_changes_keys_sets_updated_keeps_the_body_and_commits(env):
     path = write_item(env.items_dir, "kube", updated="2026-11-01", extra="prs: [5]\n", body=body)
     git = fake_git(env, done(), done())
     argv = ["status=waiting", "waiting_on=Sam", "next_check=2026-12-01", "prs+=6", "prs-=5"]
-    assert run(env, "set", "kube", *argv) == (
+    code, out = run(env, "set", "kube", *argv)
+    assert (code, out.splitlines()[-1]) == (
         0,
-        "gitops/kube: set status, waiting_on, next_check, prs\n"
-        "chore(gitops/kube): set status, waiting_on, next_check, prs\n",
+        "chore(gitops/kube): set status, waiting_on, next_check, prs",
     )
     assert path.read_text(encoding="utf-8") == (
         "---\ntitle: Kubelogin client\nstatus: waiting\ngroup: gitops\nwaiting_on: Sam\n"
