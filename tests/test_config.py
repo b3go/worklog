@@ -4,6 +4,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from conftest import SCRIPT_DETECT
 
 from worklog.config import (
     CommandAuth,
@@ -455,10 +456,8 @@ def test_render_config_of_the_built_in_defaults():
         "hold = false\n"
         "\n"
         "[detect]  # default\n"
-        'created_pr = ["^created: PR #(\\\\d+) "]\n'
-        'created_pr_command = "create_pr.py"\n'
-        'created_work_item = ["^created (?:PBI|Task|Bug|Feature) #(\\\\d+)\\\\b"]\n'
-        'created_work_item_command = "create_workitem.py"\n'
+        "# created_pr: none\n"
+        "# created_work_item: none\n"
         'created_pr_url_commands = ["gh pr create"]\n'
         'created_work_item_url_commands = ["gh issue create"]\n'
     )
@@ -789,3 +788,24 @@ def test_layout_file_is_a_path_that_may_start_with_the_home_folder():
 def test_layout_table_is_validated(layout, error):
     with pytest.raises(ConfigError, match=f"^{re.escape(error)}$"):
         _parse({"layout": layout})
+
+
+def test_render_config_prints_detect_patterns_with_their_command_and_omits_an_empty_one():
+    detect = replace(SCRIPT_DETECT, created_work_item_command="")
+    text = render_config(Config(path=FILE, detect=detect), Path("/w"), "file")
+    assert text.split("\n\n")[2] == (
+        "[detect]  # default\n"
+        'created_pr = ["^created: PR #(\\\\d+) "]\n'
+        'created_pr_command = "create_pr.py"\n'
+        'created_work_item = ["^created (?:PBI|Task|Bug|Feature) #(\\\\d+)\\\\b"]\n'
+        'created_pr_url_commands = ["gh pr create"]\n'
+        'created_work_item_url_commands = ["gh issue create"]\n'
+    )
+
+
+def test_render_config_prints_the_work_item_command_of_its_patterns():
+    text = render_config(Config(path=FILE, detect=SCRIPT_DETECT), Path("/w"), "file")
+    assert text.split("\n\n")[2].splitlines()[3:5] == [
+        'created_work_item = ["^created (?:PBI|Task|Bug|Feature) #(\\\\d+)\\\\b"]',
+        'created_work_item_command = "create_workitem.py"',
+    ]

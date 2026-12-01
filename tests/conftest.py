@@ -5,12 +5,14 @@ from __future__ import annotations
 import datetime as dt
 import inspect
 import json
+import re
 from pathlib import Path
 
 import pytest
 
 from worklog.config import Config, PythonAuth, Tracker
 from worklog.refs import AZURE_DEVOPS, Catalog, Site
+from worklog.transcripts import Detect
 
 TODAY = dt.date(2026, 11, 24)
 WAITING = "waiting_on: Sam\nnext_check: 2026-11-30\n"
@@ -94,6 +96,15 @@ ADO_URL = "https://ado.example.com/DefaultCollection"
 ADO_FINISHED = frozenset({"Development done", "Done", "Closed", "Removed", "Resolved"})
 ADO_AUTH_PATH = Path("source/tooling/agent-skills/azure-devops/ado-auth/scripts")
 ADO_CATALOG = Catalog("ado", (Site("ado", AZURE_DEVOPS, ADO_URL),))
+
+
+# A team's own creation scripts, as a ``[detect]`` table configures them.
+SCRIPT_DETECT = Detect(
+    created_pr=(re.compile(r"^created: PR #(\d+) ", re.M),),
+    created_work_item=(re.compile(r"^created (?:PBI|Task|Bug|Feature) #(\d+)\b", re.M),),
+    created_pr_command="create_pr.py",
+    created_work_item_command="create_workitem.py",
+)
 
 
 def ado_config(home: Path, path: Path | None = None) -> Config:

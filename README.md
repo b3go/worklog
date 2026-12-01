@@ -87,6 +87,10 @@ on GitHub.
    }
    ```
 
+   A Claude Code plugin whose hooks run `worklog session-start` and
+   `worklog stop` does the same; use one or the other, never both, or each
+   hook runs twice (`doctor` warns).
+
 4. Check the setup; `--online` also logs in to every tracker:
 
    ```sh
@@ -347,9 +351,14 @@ one stream may go in `items/<group>/<slug>/`.
   has come), the WIP warning, and a count of the waiting or parked items
   left out. A session started in the folder that holds the first root, or
   inside a repo, is told to `/cd` to its group; a session outside the roots
-  gets nothing. Last comes the digest line, when `.state/digest.json` (else
-  `digest.md`) is from today or yesterday, re-filtered against the current
-  items (see Daily digest).
+  gets nothing. A session under a root then gets five lines of rules,
+  because skills load only on demand: rewrite the snapshot and `worklog
+  commit` when the state changes, change frontmatter with `worklog set`,
+  `oneoff` only when nothing is left open, `close` when the work is
+  finished; an unattached session gets the attach hint before them. Last
+  comes the digest line, when `.state/digest.json` (else `digest.md`) is
+  from today or yesterday, re-filtered against the current items (see
+  Daily digest).
 - Stop (`worklog stop`) runs after every turn of a session under a root
   that is attached to no item and is not a declared one-off (other sessions
   cost it one read of the items). It updates the session's ledger record
@@ -478,11 +487,20 @@ check and exits 2 on any error: the CLI version and whether `worklog` is on
 `items/`, is a git repo and runs the commit guard; the roots and groups (or
 the layout file); for each tracker, what keeps its login from working,
 found without a network call (see `config --check`); and whether
-`~/.claude/settings.json` runs `worklog session-start` on SessionStart and
-`worklog stop` on Stop, printing the entries to add when not. `--online`
-also logs in to each tracker whose prerequisites are there and names the
-user it is logged in as (Azure DevOps `_apis/connectionData`, GitHub
-`/user`).
+Claude Code runs `worklog session-start` on SessionStart and `worklog
+stop` on Stop, printing the `settings.json` entries to add when not.
+`--online` also logs in to each tracker whose prerequisites are there and
+names the user it is logged in as (Azure DevOps `_apis/connectionData`,
+GitHub `/user`).
+
+The hooks count when `~/.claude/settings.json` wires them or an enabled
+plugin does: `doctor` reads `enabledPlugins` in `settings.json`, finds each
+enabled plugin's installs in `~/.claude/plugins/installed_plugins.json`
+and reads the events its `hooks/hooks.json` wires to the worklog (a
+handler that runs `worklog`, a path ending in it or a launcher named
+`worklog...`, followed by `session-start` or `stop`, in shell or exec
+form). An event wired by both runs twice: `doctor` warns and says to
+remove the `settings.json` entries.
 
 ## Session ledger
 
@@ -523,12 +541,11 @@ only when the session demonstrably worked on it:
 - the session sat on the item's `repo@branch`: in a folder named `repo` or
   `repo--<topic>` (a worktree), on that branch; `main` and `master` never
   match; or
-- the session created the item's work item or PR: a Bash call whose command
-  contains `create_pr.py` (`create_workitem.py`) and whose result reports
-  `created: PR #<n>` (`created PBI|Task|Bug|Feature #<n>`), or a Bash call
-  that ran `gh pr create` (`gh issue create`) and whose result holds the URL
-  of a PR (an issue) in a configured tracker. `[detect]` in the config
-  replaces the commands and the patterns. Only that result counts, never
+- the session created the item's work item or PR: a Bash call that ran
+  `gh pr create` (`gh issue create`) and whose result holds the URL of a PR
+  (an issue) in a configured tracker, or a call of a team's own script
+  that `[detect]` in the config describes (a command and the patterns its
+  result must match; see Configuration). Only that result counts, never
   text that mentions an id, and only when call and result are in the same
   read. Pushes are not a separate signal: the branch rule covers them.
 
@@ -751,13 +768,15 @@ Paths are absolute or start with `~/`. A tracker's name is lower case
   A token is sent as HTTP Basic auth to Azure DevOps and as a bearer token
   to GitHub, and never follows a redirect.
 
-`[detect]` has `created_pr_command` and `created_work_item_command` (text
-the Bash command must contain) and `created_pr` and `created_work_item`
-(regex lists matched against the command's result, line by line; group 1
-is the id in the default tracker), and `created_pr_url_commands` and
-`created_work_item_url_commands` (lists of text; a command containing one
-counts the tracker URLs of that kind in its result, default
-`["gh pr create"]` and `["gh issue create"]`).
+`[detect]` has `created_pr` and `created_work_item` (regex lists matched
+against a Bash command's result, line by line; group 1 is the id in the
+default tracker; default none), `created_pr_command` and
+`created_work_item_command` (text the command must contain for its
+patterns to be tried; default any command), and `created_pr_url_commands`
+and `created_work_item_url_commands` (lists of text; a command containing
+one counts the tracker URLs of that kind in its result, default
+`["gh pr create"]` and `["gh issue create"]`). The defaults know no
+team's scripts: the on-prem example below shows patterns for two.
 
 Unknown keys, wrong types and bad values are errors naming the file and the
 key (`config.toml: trackers.work.auth.var: missing`): every command but
@@ -801,7 +820,9 @@ type = "github"
 ```
 
 An on-prem Azure DevOps Server whose login is a Python helper (Kerberos with
-an NTLM fallback, say), with a layout file and a custom finished state:
+an NTLM fallback, say), with a layout file, a custom finished state and
+the team's scripts that print `created: PR #<n> ...` and
+`created PBI #<n> ...`:
 
 ```toml
 data_dir = "~/src/worklog"
@@ -824,6 +845,13 @@ finished_states = ["Development done", "Done", "Closed", "Removed", "Resolved"]
 method = "python"
 path = "~/src/tools/ado-auth"
 factory = "ado_auth:get_session"
+
+[detect]
+created_pr = ['^created: PR #(\d+) ']
+created_pr_command = "create_pr.py"
+created_pr_url_commands = ["gh pr create", "create_pr.py"]
+created_work_item = ['^created (?:PBI|Task|Bug|Feature) #(\d+)\b']
+created_work_item_command = "create_workitem.py"
 ```
 
 ## Layout file

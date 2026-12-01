@@ -2,7 +2,7 @@ import re
 from dataclasses import replace
 
 import pytest
-from conftest import ado_default, jsonl
+from conftest import SCRIPT_DETECT, ado_default, jsonl
 
 from worklog.encoding import project_dir_name
 from worklog.refs import Catalog, Site
@@ -215,9 +215,21 @@ PR_SCRIPT = "python3 skills/ado-pr/scripts/create_pr.py --title x"
 WI_SCRIPT = "python3 skills/ado-workitem/scripts/create_workitem.py --title x"
 
 
-def _created(*records):
-    summary = summarize("sid", "proj", jsonl(*records))
+def _created(*records, detect=SCRIPT_DETECT):
+    summary = summarize("sid", "proj", jsonl(*records), detect)
     return summary.created_work_items, summary.created_pull_requests
+
+
+def test_summarize_by_default_takes_no_creation_from_a_script_report():
+    out = "created: PR #19062 a -> b\ncreated PBI #117533  u"
+    records = (_bash("t1", PR_SCRIPT + " && " + WI_SCRIPT), _result("t1", out))
+    assert _created(*records, detect=Detect()) == ([], [])
+
+
+def test_summarize_with_patterns_and_no_command_reads_the_result_of_any_command():
+    detect = Detect(created_pr=SCRIPT_DETECT.created_pr)
+    out = "created: PR #19062 a -> b"
+    assert _created(_bash("t1", "make pr"), _result("t1", out), detect=detect) == ([], [19062])
 
 
 def test_summarize_takes_the_pr_the_create_script_reports_creating():

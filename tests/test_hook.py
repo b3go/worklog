@@ -25,7 +25,17 @@ build_context = ado_default(build_context)
 
 LAYOUT = parse_layout(layout_data())
 WORKLOG = Path("/w")
-HINT = ATTACH_HINT.format(cli="worklog", sid="s1")
+# The always-on rules every session under a root gets, written out once.
+RULES = (
+    "Worklog rules:\n"
+    "- State changed (PR opened or merged, change applied, blocked)? Rewrite the item's "
+    "'State & next steps' as a short snapshot, then "
+    '`worklog commit <group>/<slug> "<what changed>"` (never `git commit -am`).\n'
+    "- Change frontmatter only with `worklog set <item> key=value`.\n"
+    "- `worklog oneoff` only for a session that leaves nothing open.\n"
+    "- Work finished (PRs merged, work items done): `worklog close <item>`."
+)
+HINT = ATTACH_HINT.format(cli="worklog", sid="s1") + "\n" + RULES
 
 
 def item(slug="kube", group="gitops", **kwargs):
@@ -131,7 +141,7 @@ def test_context_at_the_root_shows_needs_you_then_active_then_due_and_counts_the
         "Due:\n"
         "- gitops/due [waiting] Due — waiting on Spencer (check 2026-11-24) — "
         "updated 2026-11-24 — DUE: follow up\n"
-        "4 waiting or parked items not shown; `worklog index` writes /w/INDEX.md."
+        "4 waiting or parked items not shown; `worklog index` writes /w/INDEX.md.\n" + RULES
     )
 
 
@@ -219,7 +229,7 @@ def test_attached_session_gets_its_item_shown_inline_and_no_attach_hint():
         "## State & next steps\n"
         "PR open.\n"
         "Open items in gitops:\n"
-        "- gitops/other [active] Other — updated 2026-11-22"
+        "- gitops/other [active] Other — updated 2026-11-22\n" + RULES
     )
 
 
@@ -241,7 +251,7 @@ def test_the_attached_state_section_is_capped_at_forty_lines():
     state = "".join(f"line {n}\n" for n in range(1, 46))
     attached = replace(item("kube", body=f"## State & next steps\n{state}"), linked=("s1",))
     lines = context({"cwd": "/src/gitops", "session_id": "s1"}, [attached]).splitlines()
-    assert lines[-3:] == [
+    assert lines[-8:-5] == [
         "line 39",
         "line 40",
         "… 5 more lines: `worklog show --full gitops/kube`",
@@ -262,7 +272,7 @@ def test_attached_item_of_another_group_is_still_listed_and_not_repeated_as_open
         "File: /w/items/tooling/tool.md\n"
         "\n"
         "## State & next steps\n"
-        "(empty)"
+        "(empty)\n" + RULES
     )
 
 

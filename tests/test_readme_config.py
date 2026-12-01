@@ -7,6 +7,7 @@ from pathlib import Path
 
 from worklog.config import GITHUB_AUTH, EnvAuth, PythonAuth, parse_config
 from worklog.setup import CLAUDE_HOOKS, missing_claude_hooks
+from worklog.transcripts import find_ids
 
 HOME = Path("/home/u")
 README = (Path(__file__).resolve().parent.parent / "README.md").read_text(encoding="utf-8")
@@ -72,3 +73,18 @@ def test_the_readme_example_for_an_on_prem_server_uses_a_layout_file_and_a_facto
         PythonAuth(HOME / "src/tools/ado-auth", "ado_auth:get_session"),
         True,
     )
+
+
+def test_the_on_prem_example_detects_what_the_teams_scripts_print():
+    detect = _parse(_blocks("Configuration", "toml")[2]).detect
+    pr_out = (
+        "created: PR #19062 feat/x -> main\nhttps://devops.example.com/c/p/_git/r/pullrequest/19062"
+    )
+    wi_out = "created PBI #117533  https://x\ncreated Task #117534  https://x"
+    assert (
+        find_ids(pr_out, detect.created_pr),
+        find_ids(wi_out, detect.created_work_item),
+        detect.created_pr_command,
+        detect.created_work_item_command,
+        "create_pr.py" in detect.created_pr_url_commands,
+    ) == ({19062}, {117533, 117534}, "create_pr.py", "create_workitem.py", True)

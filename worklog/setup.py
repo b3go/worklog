@@ -4,6 +4,7 @@ working setup needs. Pure decisions; ``cli`` does the disk and git work."""
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -84,18 +85,113 @@ def starter_config(data_dir: Path, home: Path) -> str:
     )
 
 
+def _json_object(text: str | None) -> dict:
+    """``text`` parsed as a JSON object; ``{}`` when it is missing or no object."""
+    try:
+        data = json.loads(text or "")
+    except ValueError:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _runs(handler: object, subcommand: str) -> bool:
+    """A hook handler runs ``worklog <subcommand>``: directly, through a path
+    ending in ``worklog`` or through a launcher named ``worklog...``, in shell
+    form (``command``) or exec form (``command`` plus ``args``)."""
+    if not isinstance(handler, dict):
+        return False
+    args = handler.get("args")
+    words = [handler.get("command"), *(args if isinstance(args, list) else [])]
+    text = " ".join(w for w in words if isinstance(w, str))
+    return re.search(rf"{CLI}[^\s]*\s+{re.escape(subcommand)}(\s|$)", text) is not None
+
+
+def wired_events(hooks: object) -> set[str]:
+    """The events of ``CLAUDE_HOOKS`` that a ``hooks`` table (as in
+    ``settings.json`` or a plugin's ``hooks.json``) wires to the worklog."""
+    if not isinstance(hooks, dict):
+        return set()
+    wired = set()
+    for event, command in CLAUDE_HOOKS.items():
+        groups = hooks.get(event)
+        handlers = [
+            h
+            for g in (groups if isinstance(groups, list) else [])
+            if isinstance(g, dict) and isinstance(g.get("hooks"), list)
+            for h in g["hooks"]
+        ]
+        if any(_runs(h, command.split()[1]) for h in handlers):
+            wired.add(event)
+    return wired
+
+
+def settings_events(settings_text: str | None) -> set[str]:
+    """The worklog events a Claude Code ``settings.json`` wires itself."""
+    return wired_events(_json_object(settings_text).get("hooks"))
+
+
 def missing_claude_hooks(settings_text: str | None) -> list[str]:
     """The hook events of ``CLAUDE_HOOKS`` that a Claude Code ``settings.json``
     does not wire to the worklog; all of them when it cannot be read."""
-    try:
-        settings = json.loads(settings_text or "")
-    except ValueError:
-        return list(CLAUDE_HOOKS)
-    hooks = settings.get("hooks") if isinstance(settings, dict) else None
-    if not isinstance(hooks, dict):
-        return list(CLAUDE_HOOKS)
-    wired = {event: json.dumps(hooks.get(event)) for event in CLAUDE_HOOKS}
-    return [event for event, command in CLAUDE_HOOKS.items() if command not in wired[event]]
+    wired = settings_events(settings_text)
+    return [event for event in CLAUDE_HOOKS if event not in wired]
+
+
+def enabled_plugin_paths(
+    settings_text: str | None, installed_text: str | None
+) -> list[tuple[str, Path]]:
+    """``(plugin id, install path)`` of each installed plugin that
+    ``settings.json`` enables, from ``plugins/installed_plugins.json``."""
+    enabled = _json_object(settings_text).get("enabledPlugins")
+    plugins = _json_object(installed_text).get("plugins")
+    if not isinstance(enabled, dict) or not isinstance(plugins, dict):
+        return []
+    found = []
+    for plugin_id, on in enabled.items():
+        installs = plugins.get(plugin_id)
+        if on is not True or not isinstance(installs, list):
+            continue
+        for install in installs:
+            path = install.get("installPath") if isinstance(install, dict) else None
+            if isinstance(path, str) and path:
+                found.append((plugin_id, Path(path)))
+    return found
+
+
+def plugin_events(hooks_text: str | None) -> set[str]:
+    """The worklog events a plugin's ``hooks/hooks.json`` wires."""
+    return wired_events(_json_object(hooks_text).get("hooks"))
+
+
+def claude_hook_checks(
+    settings: Path, settings_text: str | None, plugins: Mapping[str, set[str]]
+) -> list[Check]:
+    """Where the worklog hooks are wired: ``settings`` itself and ``plugins``
+    (plugin id to the events its hooks wire). A missing event is a warning
+    with the entries to add; an event wired by settings and a plugin too
+    runs twice, also a warning."""
+    in_settings = settings_events(settings_text)
+    by_plugin = {
+        event: [p for p, events in plugins.items() if event in events] for event in CLAUDE_HOOKS
+    }
+    missing = [e for e in CLAUDE_HOOKS if e not in in_settings and not by_plugin[e]]
+    twice = [e for e in CLAUDE_HOOKS if e in in_settings and by_plugin[e]]
+    checks = []
+    if twice:
+        owners = sorted({p for e in twice for p in by_plugin[e]})
+        text = (
+            f"the worklog runs twice on {', '.join(twice)}: {settings} and plugin "
+            f"{', '.join(owners)} both wire it; remove the entries from {settings}"
+        )
+        checks.append(Check(WARNING, text))
+    if missing:
+        text = f"{settings} does not run the worklog on {', '.join(missing)}; add:\n"
+        checks.append(Check(WARNING, text + claude_hooks_snippet(missing)))
+    if not checks:
+        sources = [f"in {settings}"] if in_settings else []
+        sources += [f"by plugin {p}" for p, events in plugins.items() if events]
+        checks.append(Check(OK, f"Claude Code hooks wired {' and '.join(sources)}"))
+    return checks
 
 
 def claude_hooks_snippet(events: list[str]) -> str:

@@ -8,11 +8,14 @@ from worklog.config import parse_config
 from worklog.setup import (
     PRE_COMMIT_HOOK,
     Check,
+    claude_hook_checks,
     claude_hooks_snippet,
+    enabled_plugin_paths,
     exit_code,
     gitignore_text,
     hook_kind,
     missing_claude_hooks,
+    plugin_events,
     starter_config,
     tracker_checks,
 )
@@ -132,6 +135,164 @@ def _settings(**hooks):
 )
 def test_missing_claude_hooks_names_the_events_not_wired_to_the_worklog(text, missing):
     assert missing_claude_hooks(text) == missing
+
+
+def _handler(command, args=None):
+    handler = {"type": "command", "command": command}
+    if args is not None:
+        handler["args"] = args
+    return handler
+
+
+def _plugin_hooks(**handlers):
+    return json.dumps({"hooks": {e: [{"hooks": [h]}] for e, h in handlers.items()}})
+
+
+LAUNCHER = '"${CLAUDE_PLUGIN_ROOT}/hooks/worklog-hook"'
+
+
+@pytest.mark.parametrize(
+    ("text", "events"),
+    [
+        (
+            _plugin_hooks(
+                SessionStart=_handler(f"sh {LAUNCHER} session-start"),
+                Stop=_handler(f"sh {LAUNCHER} stop"),
+            ),
+            {"SessionStart", "Stop"},
+        ),
+        (
+            _plugin_hooks(
+                SessionStart=_handler(
+                    "sh", ["${CLAUDE_PLUGIN_ROOT}/worklog-hook", "session-start"]
+                ),
+                Stop=_handler("worklog", ["stop"]),
+            ),
+            {"SessionStart", "Stop"},
+        ),
+        (_plugin_hooks(Stop=_handler("worklog stop --quiet")), {"Stop"}),
+        (_plugin_hooks(Stop=_handler("worklog stopper")), set()),
+        (_plugin_hooks(Stop=_handler("other stop")), set()),
+        (_plugin_hooks(Stop=_handler("worklog", "stop")), set()),
+        (_plugin_hooks(Stop=_handler(7, ["worklog", "stop"])), {"Stop"}),
+        (_plugin_hooks(Stop="worklog stop"), set()),
+        (json.dumps({"hooks": {"Stop": [{"hooks": "worklog stop"}]}}), set()),
+        (json.dumps({"hooks": {"Stop": ["worklog stop"]}}), set()),
+        (json.dumps({"hooks": {"Stop": {"hooks": []}}}), set()),
+        (json.dumps({"hooks": ["worklog stop"]}), set()),
+        (json.dumps({"Stop": [{"hooks": [_handler("worklog stop")]}]}), set()),
+        ("[]", set()),
+        ("", set()),
+        (None, set()),
+    ],
+)
+def test_plugin_events_are_the_events_whose_handlers_run_the_worklog(text, events):
+    assert plugin_events(text) == events
+
+
+def _installed(**plugins):
+    return json.dumps({"version": 2, "plugins": plugins})
+
+
+def test_enabled_plugin_paths_lists_every_install_of_each_enabled_plugin():
+    settings = json.dumps(
+        {"enabledPlugins": {"off@m": False, "gone@m": True, "odd@m": True, "worklog@hdi": True}}
+    )
+    installed = _installed(
+        **{
+            "worklog@hdi": [
+                {"scope": "user", "installPath": "/c/hdi/worklog/0.1.0"},
+                {"scope": "project", "installPath": "/c/hdi/worklog/0.2.0"},
+                {"scope": "local", "installPath": ""},
+                {"scope": "local"},
+                "junk",
+            ],
+            "off@m": [{"installPath": "/c/m/off/1"}],
+            "odd@m": {"installPath": "/c/m/odd/1"},
+        }
+    )
+    assert enabled_plugin_paths(settings, installed) == [
+        ("worklog@hdi", Path("/c/hdi/worklog/0.1.0")),
+        ("worklog@hdi", Path("/c/hdi/worklog/0.2.0")),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("settings", "installed"),
+    [
+        (None, _installed(**{"w@m": [{"installPath": "/p"}]})),
+        ('{"enabledPlugins": []}', _installed(**{"w@m": [{"installPath": "/p"}]})),
+        ('{"enabledPlugins": {"w@m": true}}', None),
+        ('{"enabledPlugins": {"w@m": true}}', '{"plugins": []}'),
+        ('{"enabledPlugins": {"w@m": "yes"}}', _installed(**{"w@m": [{"installPath": "/p"}]})),
+    ],
+)
+def test_enabled_plugin_paths_is_empty_without_readable_enabled_and_installed_plugins(
+    settings, installed
+):
+    assert enabled_plugin_paths(settings, installed) == []
+
+
+SETTINGS = Path("/h/.claude/settings.json")
+BOTH = {"SessionStart", "Stop"}
+
+
+def test_claude_hook_checks_accept_hooks_wired_in_settings_alone():
+    text = _settings(SessionStart="worklog session-start", Stop="worklog stop")
+    assert claude_hook_checks(SETTINGS, text, {"other@m": set()}) == [
+        Check("ok", f"Claude Code hooks wired in {SETTINGS}")
+    ]
+
+
+def test_claude_hook_checks_accept_hooks_wired_by_a_plugin_alone():
+    assert claude_hook_checks(SETTINGS, "{}", {"other@m": set(), "worklog@hdi": BOTH}) == [
+        Check("ok", "Claude Code hooks wired by plugin worklog@hdi")
+    ]
+
+
+def test_claude_hook_checks_accept_events_split_between_settings_and_a_plugin():
+    text = _settings(Stop="worklog stop")
+    assert claude_hook_checks(SETTINGS, text, {"worklog@hdi": {"SessionStart"}}) == [
+        Check("ok", f"Claude Code hooks wired in {SETTINGS} and by plugin worklog@hdi")
+    ]
+
+
+def test_claude_hook_checks_warn_when_settings_and_plugins_both_run_the_worklog():
+    text = _settings(SessionStart="worklog session-start", Stop="worklog stop")
+    plugins = {"worklog@hdi": BOTH, "old@m": {"Stop"}}
+    assert claude_hook_checks(SETTINGS, text, plugins) == [
+        Check(
+            "warning",
+            "the worklog runs twice on SessionStart, Stop: "
+            f"{SETTINGS} and plugin old@m, worklog@hdi both wire it; "
+            f"remove the entries from {SETTINGS}",
+        )
+    ]
+
+
+def test_claude_hook_checks_warn_about_a_double_and_a_missing_event_together():
+    text = _settings(SessionStart="worklog session-start")
+    assert claude_hook_checks(SETTINGS, text, {"worklog@hdi": {"SessionStart"}}) == [
+        Check(
+            "warning",
+            f"the worklog runs twice on SessionStart: {SETTINGS} and plugin worklog@hdi "
+            f"both wire it; remove the entries from {SETTINGS}",
+        ),
+        Check(
+            "warning",
+            f"{SETTINGS} does not run the worklog on Stop; add:\n" + claude_hooks_snippet(["Stop"]),
+        ),
+    ]
+
+
+def test_claude_hook_checks_name_every_event_nobody_wires():
+    assert claude_hook_checks(SETTINGS, None, {}) == [
+        Check(
+            "warning",
+            f"{SETTINGS} does not run the worklog on SessionStart, Stop; add:\n"
+            + claude_hooks_snippet(["SessionStart", "Stop"]),
+        )
+    ]
 
 
 def test_claude_hooks_snippet_is_the_settings_json_entries_to_add():

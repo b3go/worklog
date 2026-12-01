@@ -28,11 +28,18 @@ ATTACH_HINT = (
     "(`{cli} attach <slug> --session {sid}`), or create one "
     '(`{cli} new <group>/<slug> --title "..." --work <id or URL> --session {sid}`; '
     "ask for the work item), or record it as a one-off "
-    '(`{cli} oneoff --session {sid} --reason "..."`). '
-    "When the work's state changes, rewrite the item's 'State & next steps' as "
-    'a short snapshot and commit it with `{cli} commit <group>/<slug> "<what '
-    'changed>"` (local only, never pushed; never `git commit -am`); change '
-    "frontmatter with `{cli} set <item> key=value`."
+    '(`{cli} oneoff --session {sid} --reason "..."`).'
+)
+# The rules every session under a root needs, attached or not: skills load
+# only on demand, so these must be in the context itself. Five short lines.
+RULES = (
+    "Worklog rules:\n"
+    "- State changed (PR opened or merged, change applied, blocked)? Rewrite the item's "
+    "'State & next steps' as a short snapshot, then "
+    '`{cli} commit <group>/<slug> "<what changed>"` (never `git commit -am`).\n'
+    "- Change frontmatter only with `{cli} set <item> key=value`.\n"
+    "- `{cli} oneoff` only for a session that leaves nothing open.\n"
+    "- Work finished (PRs merged, work items done): `{cli} close <item>`."
 )
 
 HOME_HINT = (
@@ -195,6 +202,7 @@ def build_context(
         lines += _root_lines(items, rest, today, worklog_dir, wip_limit, catalog)
     if not attached:
         lines.append(ATTACH_HINT.format(cli=CLI, sid=sid))
+    lines.append(RULES.format(cli=CLI))
     return "\n".join(lines)
 
 

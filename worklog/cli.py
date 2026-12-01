@@ -138,11 +138,12 @@ from .setup import (
     PRE_COMMIT_HOOK,
     WARNING,
     Check,
-    claude_hooks_snippet,
+    claude_hook_checks,
+    enabled_plugin_paths,
     exit_code,
     gitignore_text,
     hook_kind,
-    missing_claude_hooks,
+    plugin_events,
     starter_config,
     tracker_checks,
 )
@@ -1074,11 +1075,13 @@ def _tracker_checks(env: Env, online: bool) -> list[Check]:
 
 def _claude_checks(env: Env) -> list[Check]:
     settings = env.claude_dir / "settings.json"
-    missing = missing_claude_hooks(_read_state(settings))
-    if not missing:
-        return [Check(OK, f"Claude Code hooks wired in {settings}")]
-    text = f"{settings} does not run the worklog on {', '.join(missing)}; add:\n"
-    return [Check(WARNING, text + claude_hooks_snippet(missing))]
+    settings_text = _read_state(settings)
+    installed = _read_state(env.claude_dir / "plugins" / "installed_plugins.json")
+    plugins: dict[str, set[str]] = {}
+    for plugin_id, path in enabled_plugin_paths(settings_text, installed):
+        events = plugin_events(_read_state(path / "hooks" / "hooks.json"))
+        plugins[plugin_id] = plugins.get(plugin_id, set()) | events
+    return claude_hook_checks(settings, settings_text, plugins)
 
 
 def cmd_doctor(env: Env, args: argparse.Namespace, out: TextIO) -> int:

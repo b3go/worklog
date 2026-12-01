@@ -13,12 +13,22 @@ from types import SimpleNamespace
 
 import pytest
 import yaml
-from conftest import TODAY, ado_config, item_text, jsonl, layout_data, tree, write_item
+from conftest import (
+    SCRIPT_DETECT,
+    TODAY,
+    ado_config,
+    item_text,
+    jsonl,
+    layout_data,
+    tree,
+    write_item,
+)
 
 from worklog import cli, layout_commands
 from worklog.cli import Env, main
 from worklog.config import Config
 from worklog.encoding import project_dir_name
+from worklog.hook import RULES
 from worklog.items import parse_item
 from worklog.trackers.base import TrackerError
 
@@ -1487,6 +1497,8 @@ def test_relocate_apply_moves_a_repo_and_its_real_linked_worktree_and_repairs_th
     assert not (root / "wt").exists()
 
 
+# The always-on rules at the end of every SessionStart context under a root.
+HOOK_RULES = RULES.format(cli="worklog")
 ONE_ITEM_ATTACHED = "sessions:\n- id: s1\n  started: 2026-11-20\n"
 
 
@@ -1508,7 +1520,7 @@ def test_session_start_of_a_startup_session_attached_to_one_item_sets_the_sessio
                 f"File: {env.items_dir / 'gitops' / 'kube.md'}\n"
                 "\n"
                 "## State & next steps\n"
-                "(empty)"
+                "(empty)\n" + HOOK_RULES
             ),
             "sessionTitle": "gitops/kube",
         }
@@ -2956,6 +2968,7 @@ def test_stop_auto_attach_cancels_the_one_off_it_finds_for_the_session(env):
 
 
 def test_stop_auto_attaches_the_item_whose_pr_the_session_created(env):
+    env.config = replace(env.config, detect=SCRIPT_DETECT)
     write_layout(env)
     _matching_item(env)
     _fake_git(env, _ok(), _ok())

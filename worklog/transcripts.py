@@ -20,10 +20,6 @@ PULL_REQUEST_PATTERNS = (
     re.compile(r"pullrequest/(\d{4,6})"),
     re.compile(r"\bPRs?\s*#?\s*(\d{5})\b"),
 )
-CREATED_PULL_REQUEST = re.compile(r"^created: PR #(\d+) ", re.MULTILINE)
-CREATED_WORK_ITEM = re.compile(r"^created (?:PBI|Task|Bug|Feature) #(\d+)\b", re.MULTILINE)
-CREATE_PR_SCRIPT = "create_pr.py"
-CREATE_WORK_ITEM_SCRIPT = "create_workitem.py"
 # Commands that print the URL of what they created.
 PR_URL_COMMANDS = ("gh pr create",)
 WORK_ITEM_URL_COMMANDS = ("gh issue create",)
@@ -32,15 +28,18 @@ WORK_ITEM_URL_COMMANDS = ("gh issue create",)
 @dataclass(frozen=True)
 class Detect:
     """How a session proves it created a PR or work item: a Bash call whose
-    command contains ``*_command`` and whose result matches one of the
-    patterns (group 1 is the id, in the default tracker), or whose command
-    contains one of ``*_url_commands`` and whose result holds a tracker URL
-    of that kind."""
+    command contains ``*_command`` (``""``: any command) and whose result
+    matches one of the patterns (group 1 is the id, in the default tracker),
+    or whose command contains one of ``*_url_commands`` and whose result
+    holds a tracker URL of that kind.
 
-    created_pr: tuple[re.Pattern[str], ...] = (CREATED_PULL_REQUEST,)
-    created_work_item: tuple[re.Pattern[str], ...] = (CREATED_WORK_ITEM,)
-    created_pr_command: str = CREATE_PR_SCRIPT
-    created_work_item_command: str = CREATE_WORK_ITEM_SCRIPT
+    The defaults know only the ``gh`` CLI; patterns for a team's own scripts
+    come from ``[detect]`` in the config."""
+
+    created_pr: tuple[re.Pattern[str], ...] = ()
+    created_work_item: tuple[re.Pattern[str], ...] = ()
+    created_pr_command: str = ""
+    created_work_item_command: str = ""
     created_pr_url_commands: tuple[str, ...] = PR_URL_COMMANDS
     created_work_item_url_commands: tuple[str, ...] = WORK_ITEM_URL_COMMANDS
 

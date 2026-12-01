@@ -394,6 +394,17 @@ def _value(value: object) -> str:
     return json.dumps(str(value), ensure_ascii=False)
 
 
+def _pattern_lines(key: str, patterns: tuple[re.Pattern[str], ...], command: str) -> list[str]:
+    """A ``[detect]`` pattern list and its command (none: any command); a
+    comment without patterns."""
+    if not patterns:
+        return [f"# {key}: none"]
+    lines = [f"{key} = {_value([p.pattern for p in patterns])}"]
+    if command:
+        lines.append(f"{key}_command = {_value(command)}")
+    return lines
+
+
 def _auth_value(auth: Auth) -> str:
     """The auth table inline; it names where the secret is, never the secret."""
     match auth:
@@ -444,10 +455,10 @@ def render_config(config: Config, data_dir: Path, data_source: str) -> str:
     lines += [
         "",
         f"[detect]  # {origin('detect')}",
-        f"created_pr = {_value([p.pattern for p in detect.created_pr])}",
-        f"created_pr_command = {_value(detect.created_pr_command)}",
-        f"created_work_item = {_value([p.pattern for p in detect.created_work_item])}",
-        f"created_work_item_command = {_value(detect.created_work_item_command)}",
+        *_pattern_lines("created_pr", detect.created_pr, detect.created_pr_command),
+        *_pattern_lines(
+            "created_work_item", detect.created_work_item, detect.created_work_item_command
+        ),
         f"created_pr_url_commands = {_value(detect.created_pr_url_commands)}",
         f"created_work_item_url_commands = {_value(detect.created_work_item_url_commands)}",
     ]
