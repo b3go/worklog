@@ -2609,9 +2609,9 @@ def test_stop_records_a_missing_layout_and_a_missing_transcript_and_still_exits_
     assert stop_hook(env, {**event, "transcript_path": str(gone)}) == (0, "")
     layout_error, transcript_error = _error_log(env)
     assert layout_error.startswith("2026-11-24 10:30:05 LayoutError: ")
-    assert transcript_error == (
-        f"2026-11-24 10:30:05 FileNotFoundError: [Errno 2] No such file or directory: '{gone}'"
-    )
+    # The wording and the path's quoting differ between Linux and Windows.
+    assert transcript_error.startswith("2026-11-24 10:30:05 FileNotFoundError: ")
+    assert transcript_error.endswith("gone.jsonl'")
 
 
 def test_stop_trims_the_error_log_to_its_newest_lines(env):
