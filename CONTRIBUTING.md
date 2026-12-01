@@ -19,10 +19,16 @@ a stale test-to-function map there and silently ignores new tests. The
 Python 3.13 and later; refresh them when a newer Python changes it.
 
 Logic lives in `worklog/*.py` as pure functions that take their I/O as
-parameters; `worklog/system.py` is the only module that touches the disk or
-runs git beyond simple reads, and `worklog/cli.py` and
-`worklog/layout_commands.py` only wire things together. Nothing runs at
-import time.
+parameters: readers (`load_items(paths, read)`, `load_layout(path, read)`),
+git runners and probes. `worklog/system.py` holds the real disk, git and
+process calls. `worklog/cli.py` and `worklog/layout_commands.py` wire things
+together and may do simple reads and globs themselves (state files,
+transcripts, the files `rewrite-paths` edits). No other module may import
+`os`, `subprocess`, `shutil`, `tempfile` or `tarfile` or call a `Path` method
+that reads, writes or lists; `tests/test_architecture.py` fails the build
+when one does. Nothing runs at import time. Failures worklog reports on
+purpose are `WorklogError`s (`worklog/errors.py`); commands and hooks catch
+that base and `OSError`, never a list of builtin types.
 
 To try a change against real data without touching the installed tool, run
 the checkout's code with `uv run --with-editable . worklog ...` or install

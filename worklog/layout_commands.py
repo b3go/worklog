@@ -15,11 +15,19 @@ from typing import TYPE_CHECKING, TextIO
 
 from .defaults import DONE_DIR
 from .errors import WorklogError
-from .inventory import find_repos, project_groups, render_repos, render_sessions, repo_state
+from .inventory import project_groups, render_repos, render_sessions, repo_state
 from .layout import Layout
 from .paths import rewrite_text_paths
 from .relocate import RepointSymlinks, apply_plan, build_plan, check_plan, describe
-from .system import DiskOps, DiskProbe, live_sessions, pid_alive, process_cwds, symlink_updates
+from .system import (
+    DiskOps,
+    DiskProbe,
+    find_repos,
+    live_sessions,
+    pid_alive,
+    process_cwds,
+    symlink_updates,
+)
 
 if TYPE_CHECKING:  # pragma: no cover - only for type checkers
     from .cli import Env

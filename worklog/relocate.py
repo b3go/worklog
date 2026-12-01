@@ -342,3 +342,26 @@ def apply_plan(plan: Iterable[Action], ops: Ops, report: Callable[[str], None]) 
             report(f"FAILED    {describe(action)}: {exc}")
             return False
     return True
+
+
+def parse_worktree_list(porcelain: str) -> list[tuple[Path, bool]]:
+    """``(path, prunable)`` from ``git worktree list --porcelain``, main first."""
+    entries: list[tuple[Path, bool]] = []
+    for line in porcelain.splitlines():
+        if line.startswith("worktree "):
+            entries.append((Path(line.removeprefix("worktree ")), False))
+        elif line.startswith("prunable") and entries:
+            entries[-1] = (entries[-1][0], True)
+    return entries
+
+
+def merge_index(target_text: str, source_text: str) -> str:
+    """Append the source index's ``- `` lines that the target lacks."""
+    existing = set(target_text.splitlines())
+    added = [
+        line for line in source_text.splitlines() if line.startswith("- ") and line not in existing
+    ]
+    if not added:
+        return target_text
+    base = target_text if not target_text or target_text.endswith("\n") else target_text + "\n"
+    return base + "\n".join(added) + "\n"

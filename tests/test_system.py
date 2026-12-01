@@ -14,23 +14,23 @@ from conftest import jsonl, tree
 from worklog import system
 from worklog.drift import BranchFacts
 from worklog.errors import GitError, WorklogError
-from worklog.relocate import LiveSession
+from worklog.relocate import LiveSession, parse_worktree_list
 from worklog.system import (
     DiskOps,
     DiskProbe,
     DriftProbe,
     bridge_session_id,
     commit_paths,
+    find_repos,
     git_checked,
+    item_files,
     live_sessions,
     make_git,
-    merge_index,
     move_item,
-    parse_worktree_list,
     pid_alive,
     process_cwds,
     read_gitdir_file,
-    rewrite_history_lines,
+    read_text,
     run_git_retrying,
     symlink_updates,
     write_atomic,
@@ -87,34 +87,6 @@ def test_make_git_with_real_git_reports_failure_in_a_non_repo(tmp_path):
     failed = git(tmp_path, ["rev-parse", "--git-dir"])
     assert (ok.returncode, ok.stdout.startswith("git version")) == (0, True)
     assert failed.returncode != 0
-
-
-# ------------------------------------------------------ parse_worktree_list
-
-
-def test_parse_worktree_list_returns_paths_main_first_and_flags_prunable_ones():
-    porcelain = (
-        "worktree /src/main\nHEAD abc\nbranch refs/heads/main\n\n"
-        "worktree /src/wt one\nHEAD def\ndetached\n\n"
-        "worktree /tmp/gone\nHEAD 123\nprunable gitdir file points to non-existent location\n"
-    )
-    assert parse_worktree_list(porcelain) == [
-        (Path("/src/main"), False),
-        (Path("/src/wt one"), False),
-        (Path("/tmp/gone"), True),
-    ]
-
-
-def test_parse_worktree_list_ignores_a_prunable_line_before_any_worktree():
-    assert parse_worktree_list("prunable x\nworktree /a\n") == [(Path("/a"), False)]
-
-
-def test_parse_worktree_list_of_empty_output_is_empty():
-    assert parse_worktree_list("") == []
-
-
-def test_parse_worktree_list_ignores_lines_that_only_mention_worktree():
-    assert parse_worktree_list("HEAD worktree\nbranch refs/heads/worktree /x\n") == []
 
 
 # -------------------------------------------------------- read_gitdir_file
@@ -255,41 +227,6 @@ def test_memory_files_returns_file_bytes_and_skips_subdirectories(tmp_path):
     (memory / "a.md").write_bytes(b"A")
     (memory / "MEMORY.md").write_bytes(b"- a\n")
     assert DiskProbe(NoGit()).memory_files(memory) == {"a.md": b"A", "MEMORY.md": b"- a\n"}
-
-
-# ------------------------------------------------------------- merge_index
-
-
-def test_merge_index_appends_only_missing_bullet_lines():
-    target = "# Memory\n- [a](a.md)\n"
-    source = "# Memory\n- [a](a.md)\n- [b](b.md)\nfree text\n"
-    assert merge_index(target, source) == "# Memory\n- [a](a.md)\n- [b](b.md)\n"
-
-
-def test_merge_index_returns_target_untouched_when_nothing_is_new():
-    target = "- a"  # no trailing newline must be preserved when nothing is added
-    assert merge_index(target, "- a\nnot a bullet\n") == "- a"
-
-
-def test_merge_index_adds_the_missing_newline_before_appending():
-    assert merge_index("- a", "- b\n") == "- a\n- b\n"
-
-
-def test_merge_index_into_an_empty_target_takes_all_bullets():
-    assert merge_index("", "# T\n- a\n- b\n") == "- a\n- b\n"
-
-
-def test_merge_index_of_an_empty_source_changes_nothing():
-    assert merge_index("- a\n", "") == "- a\n"
-
-
-def test_merge_index_ignores_indented_bullets_and_keeps_source_order():
-    assert merge_index("", "  - nested\n- z\n- a\n") == "- z\n- a\n"
-
-
-def test_merge_index_dedupes_repeated_source_lines_only_against_the_target():
-    # lines repeated inside the source are all appended: only the target is consulted
-    assert merge_index("", "- a\n- a\n") == "- a\n- a\n"
 
 
 # --------------------------------------------------------- DiskOps.move_dir
@@ -635,50 +572,7 @@ def test_move_session_refuses_to_overwrite_a_transcript_in_the_target(tmp_path):
     }
 
 
-# ----------------------------------------------- rewrite_history(_lines)
-
-
-def test_rewrite_history_lines_remaps_project_and_keeps_other_lines_verbatim():
-    lines = [
-        *jsonl(
-            {"display": "a", "project": "/src/old/r1/sub"},
-            {"display": "b", "project": "/elsewhere"},
-            {"display": "c"},
-        ),
-        "not json",
-        "",
-        "[1, 2]",
-        "null",
-    ]
-    result, changed = rewrite_history_lines(lines, {"/src/old/r1": "/src/g"})
-    assert (result, changed) == (
-        [
-            '{"display":"a","project":"/src/g"}',
-            lines[1],
-            lines[2],
-            "not json",
-            "",
-            "[1, 2]",
-            "null",
-        ],
-        1,
-    )
-
-
-def test_rewrite_history_lines_leaves_a_non_string_project_alone():
-    lines = [json.dumps({"project": 5})]
-    assert rewrite_history_lines(lines, {"5": "6"}) == (lines, 0)
-
-
-def test_rewrite_history_lines_does_not_escape_unicode():
-    result, changed = rewrite_history_lines(
-        [json.dumps({"project": "/a/ü"}, ensure_ascii=False)], {"/a": "/b"}
-    )
-    assert (result, changed) == (['{"project":"/b"}'], 1)
-
-
-def test_rewrite_history_lines_of_nothing_is_nothing():
-    assert rewrite_history_lines([], {"/a": "/b"}) == ([], 0)
+# ------------------------------------------------------ DiskOps.rewrite_history
 
 
 def test_rewrite_history_of_a_missing_file_is_zero_and_creates_nothing(tmp_path):
@@ -843,25 +737,6 @@ def test_process_cwds_reads_every_numeric_proc_entry_except_own_pids(tmp_path):
     ]
 
 
-def test_rewrite_history_lines_maps_project_dirs_exactly_and_repos_by_prefix():
-    lines = [
-        json.dumps({"project": "/s/repos"}),
-        json.dumps({"project": "/s/repos/acme/container-images"}),
-        json.dumps({"project": "/s/repos/app/apps/n8n"}),
-        json.dumps({"project": "/s/repos/other"}),
-    ]
-    result, changed = rewrite_history_lines(
-        lines, {"/s/repos/app": "/s/gitops"}, {"/s/repos": "/s/devportal"}
-    )
-    assert changed == 2
-    assert [json.loads(line)["project"] for line in result] == [
-        "/s/devportal",
-        "/s/repos/acme/container-images",
-        "/s/gitops",
-        "/s/repos/other",
-    ]
-
-
 # ------------------------------------------- mutation-hardening additions
 
 
@@ -988,19 +863,6 @@ def test_rewrite_history_writes_non_ascii_text_back_as_raw_utf8(tmp_path):
     )
     assert DiskOps(NoGit()).rewrite_history(file, {"/a": "/b"}, {}) == 1
     assert file.read_bytes() == '{"project":"/b","display":"grüß"}\n'.encode()
-
-
-def test_rewrite_history_lines_keeps_going_after_a_line_that_is_not_json():
-    lines = ["not json", json.dumps({"project": "/a/x"}), json.dumps({"project": "/a/y"})]
-    assert rewrite_history_lines(lines, {"/a": "/b"}) == (
-        ["not json", '{"project":"/b"}', '{"project":"/b"}'],
-        2,
-    )
-
-
-def test_rewrite_history_lines_keeps_going_after_an_unchanged_line():
-    lines = [json.dumps({"project": "/z"}), json.dumps({"project": "/a/x"})]
-    assert rewrite_history_lines(lines, {"/a": "/b"}) == ([lines[0], '{"project":"/b"}'], 1)
 
 
 def test_repoint_symlinks_counts_every_repointed_link(tmp_path):
@@ -1751,3 +1613,90 @@ def test_replace_retrying_replaces_the_file_with_its_defaults(tmp_path):
     (tmp_path / "a").write_text("x")
     system.replace_retrying(tmp_path / "a", tmp_path / "b")
     assert tree(tmp_path) == {"b": "x"}
+
+
+# -------------------------------------------------------------- find_repos
+
+
+def _repo(path, as_file=False):
+    path.mkdir(parents=True, exist_ok=True)
+    if as_file:
+        (path / ".git").write_text("gitdir: /x/.git/worktrees/y\n")
+    else:
+        (path / ".git").mkdir()
+    return path
+
+
+def test_find_repos_returns_clones_and_linked_worktrees_sorted(tmp_path):
+    z = _repo(tmp_path / "z")
+    wt = _repo(tmp_path / "g" / "worktrees" / "wt", as_file=True)
+    a = _repo(tmp_path / "g" / "a")
+    (tmp_path / "plain").mkdir()
+    (tmp_path / "file.txt").write_text("x")
+    assert find_repos(tmp_path) == [a, wt, z]
+
+
+def test_find_repos_of_an_empty_root_is_empty(tmp_path):
+    assert find_repos(tmp_path) == []
+
+
+def test_find_repos_when_the_root_itself_is_a_repo_returns_only_the_root(tmp_path):
+    _repo(tmp_path)
+    _repo(tmp_path / "inner")
+    assert find_repos(tmp_path) == [tmp_path]
+
+
+def test_find_repos_does_not_descend_into_a_repo(tmp_path):
+    outer = _repo(tmp_path / "outer")
+    _repo(outer / "vendor" / "nested")
+    assert find_repos(tmp_path) == [outer]
+
+
+def test_find_repos_finds_a_repo_at_depth_four_but_not_depth_five(tmp_path):
+    four = _repo(tmp_path / "a" / "b" / "c" / "d")
+    _repo(tmp_path / "x" / "b" / "c" / "d" / "e")
+    assert find_repos(tmp_path) == [four]
+
+
+def test_find_repos_honours_a_custom_max_depth(tmp_path):
+    one = _repo(tmp_path / "a")
+    _repo(tmp_path / "b" / "c")
+    assert find_repos(tmp_path, max_depth=1) == [one]
+    assert find_repos(tmp_path, max_depth=0) == []
+
+
+def test_find_repos_skips_noise_directories_and_symlinks(tmp_path):
+    for name in ("node_modules", "_archive", ".venv"):
+        _repo(tmp_path / name / "r")
+    real = _repo(tmp_path / "real")
+    (tmp_path / "link").symlink_to(real, target_is_directory=True)
+    assert find_repos(tmp_path) == [real]
+
+
+def test_find_repos_of_a_missing_root_raises(tmp_path):
+    with pytest.raises(FileNotFoundError):
+        find_repos(tmp_path / "nope")
+
+
+# ------------------------------------------------------ item_files and read_text
+
+
+def test_item_files_lists_open_items_by_group_and_slug_then_closed_ones(tmp_path):
+    for name in ("gitops/b.md", "gitops/a.md", "apps/z.md", "_done/gitops/old.md", "gitops/c.txt"):
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("x")
+    (tmp_path / "gitops" / "a").mkdir()
+    (tmp_path / "gitops" / "a" / "notes.md").write_text("x")
+    names = [p.relative_to(tmp_path).as_posix() for p in item_files(tmp_path)]
+    assert names == ["apps/z.md", "gitops/a.md", "gitops/b.md", "_done/gitops/old.md"]
+
+
+def test_item_files_of_an_empty_folder_is_empty(tmp_path):
+    assert item_files(tmp_path) == []
+
+
+def test_read_text_decodes_utf8(tmp_path):
+    path = tmp_path / "a.md"
+    path.write_bytes("grüß\n".encode())
+    assert read_text(path) == "grüß\n"

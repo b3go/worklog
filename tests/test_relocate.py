@@ -19,6 +19,8 @@ from worklog.relocate import (
     build_plan,
     check_plan,
     describe,
+    merge_index,
+    parse_worktree_list,
 )
 
 CLAUDE = Path("/c")
@@ -522,3 +524,60 @@ def test_memory_already_in_the_target_conflicts_with_a_different_source_file():
         }
     )
     assert check_plan(plan, probe, []) == [f"memory conflict: x.md in {P / '-a'} and {P / '-g'}"]
+
+
+def test_parse_worktree_list_returns_paths_main_first_and_flags_prunable_ones():
+    porcelain = (
+        "worktree /src/main\nHEAD abc\nbranch refs/heads/main\n\n"
+        "worktree /src/wt one\nHEAD def\ndetached\n\n"
+        "worktree /tmp/gone\nHEAD 123\nprunable gitdir file points to non-existent location\n"
+    )
+    assert parse_worktree_list(porcelain) == [
+        (Path("/src/main"), False),
+        (Path("/src/wt one"), False),
+        (Path("/tmp/gone"), True),
+    ]
+
+
+def test_parse_worktree_list_ignores_a_prunable_line_before_any_worktree():
+    assert parse_worktree_list("prunable x\nworktree /a\n") == [(Path("/a"), False)]
+
+
+def test_parse_worktree_list_of_empty_output_is_empty():
+    assert parse_worktree_list("") == []
+
+
+def test_parse_worktree_list_ignores_lines_that_only_mention_worktree():
+    assert parse_worktree_list("HEAD worktree\nbranch refs/heads/worktree /x\n") == []
+
+
+def test_merge_index_appends_only_missing_bullet_lines():
+    target = "# Memory\n- [a](a.md)\n"
+    source = "# Memory\n- [a](a.md)\n- [b](b.md)\nfree text\n"
+    assert merge_index(target, source) == "# Memory\n- [a](a.md)\n- [b](b.md)\n"
+
+
+def test_merge_index_returns_target_untouched_when_nothing_is_new():
+    target = "- a"  # no trailing newline must be preserved when nothing is added
+    assert merge_index(target, "- a\nnot a bullet\n") == "- a"
+
+
+def test_merge_index_adds_the_missing_newline_before_appending():
+    assert merge_index("- a", "- b\n") == "- a\n- b\n"
+
+
+def test_merge_index_into_an_empty_target_takes_all_bullets():
+    assert merge_index("", "# T\n- a\n- b\n") == "- a\n- b\n"
+
+
+def test_merge_index_of_an_empty_source_changes_nothing():
+    assert merge_index("- a\n", "") == "- a\n"
+
+
+def test_merge_index_ignores_indented_bullets_and_keeps_source_order():
+    assert merge_index("", "  - nested\n- z\n- a\n") == "- z\n- a\n"
+
+
+def test_merge_index_dedupes_repeated_source_lines_only_against_the_target():
+    # lines repeated inside the source are all appended: only the target is consulted
+    assert merge_index("", "- a\n- a\n") == "- a\n- a\n"

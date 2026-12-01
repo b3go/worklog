@@ -15,6 +15,7 @@ from worklog.layout import (
     with_config,
     workspace,
 )
+from worklog.system import read_text
 
 
 def test_parse_layout_builds_groups_and_archive():
@@ -129,18 +130,18 @@ def test_load_layout_reads_yaml_and_reports_syntax_errors(tmp_path):
     good.write_text(
         f"root: {native('/src').as_posix()}\ngroups:\n  tooling:\n    repos: {{a: a}}\n"
     )
-    assert list(load_layout(good).groups) == ["tooling"]
+    assert list(load_layout(good, read_text).groups) == ["tooling"]
     bad = tmp_path / "bad.yaml"
     bad.write_text("root: [\n")
     with pytest.raises(
         LayoutError, match=r"^" + re.escape(f"{bad}: not YAML: ") + r"while parsing"
     ):
-        load_layout(bad)
+        load_layout(bad, read_text)
     missing = tmp_path / "missing.yaml"
     with pytest.raises(
         LayoutError, match=f"^{re.escape(f'{missing}: cannot read: No such file or directory')}$"
     ):
-        load_layout(missing)
+        load_layout(missing, read_text)
 
 
 @pytest.mark.parametrize(

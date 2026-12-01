@@ -1,8 +1,16 @@
+import json
 from pathlib import Path
 
 import pytest
+from conftest import jsonl
 
-from worklog.paths import collapse_path, remap_path, rewrite_text_paths, root_prefixes
+from worklog.paths import (
+    collapse_path,
+    remap_path,
+    rewrite_history_lines,
+    rewrite_text_paths,
+    root_prefixes,
+)
 
 MOVES = {"/s/repos/app": "/s/gitops/app", "/s/repos/app/sub": "/s/other/sub"}
 
@@ -70,3 +78,78 @@ def test_rewrite_text_paths_with_nested_moves_that_disagree_uses_the_longest_old
         "see ~/r/old/r1/sub/x and ~/r/old/r1/y", Path("/h/r"), Path("/h"), moves
     )
     assert result == ("see ~/r/h/sub/x and ~/r/g/r1/y", 2)
+
+
+def test_rewrite_history_lines_remaps_project_and_keeps_other_lines_verbatim():
+    lines = [
+        *jsonl(
+            {"display": "a", "project": "/src/old/r1/sub"},
+            {"display": "b", "project": "/elsewhere"},
+            {"display": "c"},
+        ),
+        "not json",
+        "",
+        "[1, 2]",
+        "null",
+    ]
+    result, changed = rewrite_history_lines(lines, {"/src/old/r1": "/src/g"})
+    assert (result, changed) == (
+        [
+            '{"display":"a","project":"/src/g"}',
+            lines[1],
+            lines[2],
+            "not json",
+            "",
+            "[1, 2]",
+            "null",
+        ],
+        1,
+    )
+
+
+def test_rewrite_history_lines_leaves_a_non_string_project_alone():
+    lines = [json.dumps({"project": 5})]
+    assert rewrite_history_lines(lines, {"5": "6"}) == (lines, 0)
+
+
+def test_rewrite_history_lines_does_not_escape_unicode():
+    result, changed = rewrite_history_lines(
+        [json.dumps({"project": "/a/ü"}, ensure_ascii=False)], {"/a": "/b"}
+    )
+    assert (result, changed) == (['{"project":"/b"}'], 1)
+
+
+def test_rewrite_history_lines_of_nothing_is_nothing():
+    assert rewrite_history_lines([], {"/a": "/b"}) == ([], 0)
+
+
+def test_rewrite_history_lines_maps_project_dirs_exactly_and_repos_by_prefix():
+    lines = [
+        json.dumps({"project": "/s/repos"}),
+        json.dumps({"project": "/s/repos/acme/container-images"}),
+        json.dumps({"project": "/s/repos/app/apps/n8n"}),
+        json.dumps({"project": "/s/repos/other"}),
+    ]
+    result, changed = rewrite_history_lines(
+        lines, {"/s/repos/app": "/s/gitops"}, {"/s/repos": "/s/devportal"}
+    )
+    assert changed == 2
+    assert [json.loads(line)["project"] for line in result] == [
+        "/s/devportal",
+        "/s/repos/acme/container-images",
+        "/s/gitops",
+        "/s/repos/other",
+    ]
+
+
+def test_rewrite_history_lines_keeps_going_after_a_line_that_is_not_json():
+    lines = ["not json", json.dumps({"project": "/a/x"}), json.dumps({"project": "/a/y"})]
+    assert rewrite_history_lines(lines, {"/a": "/b"}) == (
+        ["not json", '{"project":"/b"}', '{"project":"/b"}'],
+        2,
+    )
+
+
+def test_rewrite_history_lines_keeps_going_after_an_unchanged_line():
+    lines = [json.dumps({"project": "/z"}), json.dumps({"project": "/a/x"})]
+    assert rewrite_history_lines(lines, {"/a": "/b"}) == ([lines[0], '{"project":"/b"}'], 1)
