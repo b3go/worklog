@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 import re
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -283,15 +284,16 @@ def blocker_findings(items: list[Item], known: set[str]) -> list[str]:
     ]
 
 
-def load_items(items_dir: Path) -> tuple[list[Item], list[BrokenItem]]:
-    """Parse every ``items/<group>/*.md`` and ``items/_done/<group>/*.md``; a bad
-    file is reported, not raised."""
+def load_items(
+    paths: Iterable[Path], read: Callable[[Path], str]
+) -> tuple[list[Item], list[BrokenItem]]:
+    """Parse the item files ``paths`` as ``read`` returns them (see
+    ``item_files`` for the order); a bad file is reported, not raised."""
     items: list[Item] = []
     broken: list[BrokenItem] = []
-    live = [p for p in sorted(items_dir.glob("*/*.md")) if p.parent.name != DONE_DIR]
-    for path in [*live, *sorted(items_dir.glob(f"{DONE_DIR}/*/*.md"))]:
+    for path in paths:
         try:
-            items.append(parse_item(path.read_text(encoding="utf-8"), path))
+            items.append(parse_item(read(path), path))
         except ItemError as exc:
             broken.append(BrokenItem(path.parent.name, path.stem, str(exc)))
         except (OSError, UnicodeDecodeError) as exc:

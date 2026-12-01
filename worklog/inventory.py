@@ -14,8 +14,6 @@ from .system import GitRunner
 from .transcripts import SessionSummary
 
 _CREDENTIALS = re.compile(r"//[^@/]+@")
-_SKIP_DIRS = {"node_modules", ".git", "_archive", ".venv"}
-MAX_DEPTH = 4
 
 
 @dataclass(frozen=True)
@@ -66,24 +64,6 @@ def render_sessions(summaries: list[SessionSummary], groups: dict[str, str]) -> 
             f"| {_ids(s.pull_requests)} | {_cell(s.first_prompt)} |"
         )
     return "\n".join(lines) + "\n"
-
-
-def find_repos(root: Path, max_depth: int = MAX_DEPTH) -> list[Path]:
-    """Every git checkout (clone or linked worktree) below ``root``."""
-    found: list[Path] = []
-    _walk(root, 0, max_depth, found)
-    return sorted(found)
-
-
-def _walk(directory: Path, depth: int, max_depth: int, found: list[Path]) -> None:
-    if (directory / ".git").exists():
-        found.append(directory)
-        return
-    if depth >= max_depth:
-        return
-    for child in sorted(directory.iterdir()):
-        if child.is_dir() and not child.is_symlink() and child.name not in _SKIP_DIRS:
-            _walk(child, depth + 1, max_depth, found)
 
 
 def _out(git: GitRunner, repo: Path, args: list[str]) -> str:

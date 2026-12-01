@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Mapping
 from pathlib import Path
@@ -66,3 +67,35 @@ def rewrite_text_paths(
         return text, 0
     pattern = text_pattern(root_prefixes(root, home), list(moves))
     return pattern.subn(lambda m: m.group("prefix") + moves[m.group("old")], text)
+
+
+def rewrite_history_lines(
+    lines: list[str], moves: dict[str, str], exact: dict[str, str] | None = None
+) -> tuple[list[str], int]:
+    """Remap each prompt-history line's ``project`` to the new launch dir.
+
+    Exact matches come first; a project inside a moved folder maps to the
+    folder's target itself, since sessions now start there.
+    """
+    exact = exact or {}
+    result, changed = [], 0
+    for line in lines:
+        try:
+            record = json.loads(line)
+        except ValueError:
+            result.append(line)
+            continue
+        project = record.get("project") if isinstance(record, dict) else None
+        if not isinstance(project, str):
+            new = project
+        elif project in exact:
+            new = exact[project]
+        else:
+            new = collapse_path(project, moves)
+        if new == project:
+            result.append(line)
+            continue
+        record["project"] = new
+        result.append(json.dumps(record, ensure_ascii=False, separators=(",", ":")))
+        changed += 1
+    return result, changed

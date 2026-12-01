@@ -1,13 +1,11 @@
 from pathlib import Path
 from types import SimpleNamespace
 
-import pytest
 from conftest import layout_data, native
 
 from worklog.encoding import project_dir_name
 from worklog.inventory import (
     RepoState,
-    find_repos,
     project_groups,
     render_repos,
     render_sessions,
@@ -134,69 +132,6 @@ def test_render_sessions_with_a_short_timestamp_keeps_what_there_is():
         .splitlines()[-1]
         .startswith("| 2026-11-24 | – |")
     )
-
-
-# -------------------------------------------------------------- find_repos
-
-
-def _repo(path, as_file=False):
-    path.mkdir(parents=True, exist_ok=True)
-    if as_file:
-        (path / ".git").write_text("gitdir: /x/.git/worktrees/y\n")
-    else:
-        (path / ".git").mkdir()
-    return path
-
-
-def test_find_repos_returns_clones_and_linked_worktrees_sorted(tmp_path):
-    z = _repo(tmp_path / "z")
-    wt = _repo(tmp_path / "g" / "worktrees" / "wt", as_file=True)
-    a = _repo(tmp_path / "g" / "a")
-    (tmp_path / "plain").mkdir()
-    (tmp_path / "file.txt").write_text("x")
-    assert find_repos(tmp_path) == [a, wt, z]
-
-
-def test_find_repos_of_an_empty_root_is_empty(tmp_path):
-    assert find_repos(tmp_path) == []
-
-
-def test_find_repos_when_the_root_itself_is_a_repo_returns_only_the_root(tmp_path):
-    _repo(tmp_path)
-    _repo(tmp_path / "inner")
-    assert find_repos(tmp_path) == [tmp_path]
-
-
-def test_find_repos_does_not_descend_into_a_repo(tmp_path):
-    outer = _repo(tmp_path / "outer")
-    _repo(outer / "vendor" / "nested")
-    assert find_repos(tmp_path) == [outer]
-
-
-def test_find_repos_finds_a_repo_at_depth_four_but_not_depth_five(tmp_path):
-    four = _repo(tmp_path / "a" / "b" / "c" / "d")
-    _repo(tmp_path / "x" / "b" / "c" / "d" / "e")
-    assert find_repos(tmp_path) == [four]
-
-
-def test_find_repos_honours_a_custom_max_depth(tmp_path):
-    one = _repo(tmp_path / "a")
-    _repo(tmp_path / "b" / "c")
-    assert find_repos(tmp_path, max_depth=1) == [one]
-    assert find_repos(tmp_path, max_depth=0) == []
-
-
-def test_find_repos_skips_noise_directories_and_symlinks(tmp_path):
-    for name in ("node_modules", "_archive", ".venv"):
-        _repo(tmp_path / name / "r")
-    real = _repo(tmp_path / "real")
-    (tmp_path / "link").symlink_to(real, target_is_directory=True)
-    assert find_repos(tmp_path) == [real]
-
-
-def test_find_repos_of_a_missing_root_raises(tmp_path):
-    with pytest.raises(FileNotFoundError):
-        find_repos(tmp_path / "nope")
 
 
 # -------------------------------------------------------------- repo_state

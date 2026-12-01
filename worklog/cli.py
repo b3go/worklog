@@ -162,12 +162,14 @@ from .system import (
     commit_paths,
     file_names,
     git_checked,
+    item_files,
     keyring_password,
     make_git,
     move_item,
     read_from,
     read_lines,
     read_optional,
+    read_text,
     remove_files,
     staged_paths,
     staged_text,
@@ -270,7 +272,7 @@ class Env:
         config = self.config
         if config.layout_file is None:
             return workspace(config.roots, config.groups, self.home)
-        return with_config(load_layout(config.layout_file), config.roots, config.groups)
+        return with_config(load_layout(config.layout_file, read_text), config.roots, config.groups)
 
     def summaries(self) -> list:
         """What every transcript under ``claude_dir/projects`` says."""
@@ -290,7 +292,7 @@ def _links(env: Env) -> tuple[list, list[str]]:
 
 def _load(env: Env) -> tuple[list[Item], list]:
     """Every item with its sessions from ``sessions.tsv``, and the broken files."""
-    items, broken = load_items(env.items_dir)
+    items, broken = load_items(item_files(env.items_dir), read_text)
     return link_sessions(items, _links(env)[0]), broken
 
 

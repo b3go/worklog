@@ -12,11 +12,11 @@ import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
-from .defaults import DEFAULT_BRANCHES
+from .defaults import DEFAULT_BRANCHES, DONE_DIR
 from .drift import BranchFacts, snapshot_boundary, split_entry
 from .errors import GitError, WorklogError
-from .paths import collapse_path, remap_path
-from .relocate import MEMORY_INDEX, LiveSession
+from .paths import remap_path, rewrite_history_lines
+from .relocate import MEMORY_INDEX, LiveSession, merge_index, parse_worktree_list
 
 GitRunner = Callable[[Path, Sequence[str]], subprocess.CompletedProcess]
 GIT_TIMEOUT_SECONDS = 60
@@ -91,17 +91,6 @@ def commit_paths(
         if result.returncode != 0:
             return f"git {step[0]} failed:\n{result.stdout}{result.stderr}".rstrip()
     return ""
-
-
-def parse_worktree_list(porcelain: str) -> list[tuple[Path, bool]]:
-    """``(path, prunable)`` from ``git worktree list --porcelain``, main first."""
-    entries: list[tuple[Path, bool]] = []
-    for line in porcelain.splitlines():
-        if line.startswith("worktree "):
-            entries.append((Path(line.removeprefix("worktree ")), False))
-        elif line.startswith("prunable") and entries:
-            entries[-1] = (entries[-1][0], True)
-    return entries
 
 
 def read_gitdir_file(dot_git: Path) -> Path | None:
@@ -226,18 +215,6 @@ class DriftProbe:
         trees = sorted((group_dir / "worktrees").glob(f"{repo}--*"))
         dirty = bool(stamps) and self._dirty([main, *trees], branch)
         return BranchFacts(repo, branch, stamps, dirty)
-
-
-def merge_index(target_text: str, source_text: str) -> str:
-    """Append the source index's ``- `` lines that the target lacks."""
-    existing = set(target_text.splitlines())
-    added = [
-        line for line in source_text.splitlines() if line.startswith("- ") and line not in existing
-    ]
-    if not added:
-        return target_text
-    base = target_text if not target_text or target_text.endswith("\n") else target_text + "\n"
-    return base + "\n".join(added) + "\n"
 
 
 REPLACE_ATTEMPTS = 5
@@ -402,38 +379,6 @@ class DiskOps:
         return changed
 
 
-def rewrite_history_lines(
-    lines: list[str], moves: dict[str, str], exact: dict[str, str] | None = None
-) -> tuple[list[str], int]:
-    """Remap each prompt-history line's ``project`` to the new launch dir.
-
-    Exact matches come first; a project inside a moved folder maps to the
-    folder's target itself, since sessions now start there.
-    """
-    exact = exact or {}
-    result, changed = [], 0
-    for line in lines:
-        try:
-            record = json.loads(line)
-        except ValueError:
-            result.append(line)
-            continue
-        project = record.get("project") if isinstance(record, dict) else None
-        if not isinstance(project, str):
-            new = project
-        elif project in exact:
-            new = exact[project]
-        else:
-            new = collapse_path(project, moves)
-        if new == project:
-            result.append(line)
-            continue
-        record["project"] = new
-        result.append(json.dumps(record, ensure_ascii=False, separators=(",", ":")))
-        changed += 1
-    return result, changed
-
-
 def symlink_updates(directory: Path, moves: dict[str, str]) -> list[tuple[Path, str]]:
     """``(link, new target)`` for every symlink in ``directory`` that moves."""
     if not directory.is_dir():
@@ -589,3 +534,37 @@ def keyring_password(service: str, user: str) -> str | None:
         return keyring.get_password(service, user)
     except KeyringError as exc:
         raise WorklogError(f"keyring lookup for {service!r} failed: {exc}") from exc
+
+
+SKIP_DIRS = {"node_modules", ".git", "_archive", ".venv"}
+MAX_DEPTH = 4
+
+
+def find_repos(root: Path, max_depth: int = MAX_DEPTH) -> list[Path]:
+    """Every git checkout (clone or linked worktree) below ``root``."""
+    found: list[Path] = []
+    _walk(root, 0, max_depth, found)
+    return sorted(found)
+
+
+def _walk(directory: Path, depth: int, max_depth: int, found: list[Path]) -> None:
+    if (directory / ".git").exists():
+        found.append(directory)
+        return
+    if depth >= max_depth:
+        return
+    for child in sorted(directory.iterdir()):
+        if child.is_dir() and not child.is_symlink() and child.name not in SKIP_DIRS:
+            _walk(child, depth + 1, max_depth, found)
+
+
+def read_text(path: Path) -> str:
+    """The UTF-8 text of ``path``."""
+    return path.read_text(encoding="utf-8")
+
+
+def item_files(items_dir: Path) -> list[Path]:
+    """Every ``items/<group>/*.md`` and then every ``items/_done/<group>/*.md``,
+    each sorted."""
+    live = [p for p in sorted(items_dir.glob("*/*.md")) if p.parent.name != DONE_DIR]
+    return [*live, *sorted(items_dir.glob(f"{DONE_DIR}/*/*.md"))]

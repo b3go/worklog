@@ -7,7 +7,7 @@ says where every repo and worktree moves to."""
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -187,10 +187,10 @@ def parse_layout(data: object) -> Layout:
     return layout
 
 
-def load_layout(path: Path) -> Layout:
-    """Read and validate ``layout.yaml``."""
+def load_layout(path: Path, read: Callable[[Path], str]) -> Layout:
+    """Read ``layout.yaml`` through ``read`` and validate it."""
     try:
-        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        data = yaml.safe_load(read(path))
     except OSError as exc:
         raise LayoutError(f"{path}: cannot read: {exc.strerror}") from exc
     except yaml.YAMLError as exc:
