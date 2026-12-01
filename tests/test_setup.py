@@ -74,7 +74,10 @@ def test_starter_config_sets_the_data_dir_under_home_as_a_tilde_path_and_parses(
 
 
 def test_starter_config_keeps_a_data_dir_outside_home_absolute():
-    assert starter_config(Path("/data/wl"), HOME).splitlines()[1] == 'data_dir = "/data/wl"'
+    data = Path("/data/wl")
+    # A TOML basic string, so a Windows path has its backslashes escaped.
+    expected = f"data_dir = {json.dumps(str(data))}"
+    assert starter_config(data, HOME).splitlines()[1] == expected
 
 
 def test_starter_config_is_exactly_the_documented_template():
@@ -402,7 +405,7 @@ def test_manifest_hooks_reads_inline_events_and_safe_hook_file_paths(text, expec
 
 def test_plugin_folder_problems_warn_per_plugin_with_path_or_without():
     assert plugin_folder_problems([("a@m", Path("/p/a")), ("b@m", None)]) == [
-        Check("warning", "plugin folder missing: hooks will not run: a@m at /p/a"),
+        Check("warning", f"plugin folder missing: hooks will not run: a@m at {Path('/p/a')}"),
         Check("warning", "plugin folder missing: hooks will not run: b@m has no install path"),
     ]
     assert plugin_folder_problems([]) == []
@@ -411,6 +414,6 @@ def test_plugin_folder_problems_warn_per_plugin_with_path_or_without():
 def test_claude_hook_checks_add_a_warning_per_missing_plugin_folder():
     text = _settings(SessionStart="worklog session-start", Stop="worklog stop")
     assert claude_hook_checks(SETTINGS, text, {}, [("w@m", Path("/gone"))]) == [
-        Check("warning", "plugin folder missing: hooks will not run: w@m at /gone"),
+        Check("warning", f"plugin folder missing: hooks will not run: w@m at {Path('/gone')}"),
         Check("ok", f"Claude Code hooks wired in {SETTINGS}"),
     ]

@@ -17,7 +17,7 @@ ME = "owner: me\nwaiting_on: run it\nnext_check: 2026-12-01\n"
 
 
 def _tsv(env):
-    return (env.worklog_dir / "sessions.tsv").read_text()
+    return (env.worklog_dir / "sessions.tsv").read_text(encoding="utf-8")
 
 
 def _no_git(env):
@@ -32,7 +32,7 @@ def test_new_writes_the_item_from_the_template_and_commits_it(env):
     git = _fake_git(env, _ok(), _ok())
     code, out = run(env, "new", "gitops/kube", "--title", "Kubelogin", "--ado", "1, 2")
     assert (code, out) == (0, "created items/gitops/kube.md\nchore(gitops/kube): new item\n")
-    assert (env.items_dir / "gitops" / "kube.md").read_text() == (
+    assert (env.items_dir / "gitops" / "kube.md").read_text(encoding="utf-8") == (
         "---\ntitle: Kubelogin\nstatus: active\ngroup: gitops\nwork: [1, 2]\n"
         f"updated: 2026-11-24\n---\n{TEMPLATE}"
     )
@@ -60,7 +60,9 @@ def test_new_takes_every_key_and_attaches_the_session_in_the_same_commit(env):
         "created items/tooling/tool.md\nattached s1 to tooling/tool\n"
         "chore(tooling/tool): new item\n",
     )
-    assert (env.items_dir / "tooling" / "tool.md").read_text().split("---\n")[1] == (
+    assert (env.items_dir / "tooling" / "tool.md").read_text(encoding="utf-8").split("---\n")[
+        1
+    ] == (
         "title: Tool\nstatus: waiting\ngroup: tooling\nwaiting_on: Sam\n"
         "next_check: 2026-12-01\nowner: me\nrevisit: 2027-01-01\nrepos: [r@feat/x, s]\n"
         "prs: [7]\nblocked_by: [gitops/base]\nupdated: 2026-11-24\n"
@@ -156,7 +158,9 @@ def test_new_may_be_blocked_by_a_broken_item(env):
     (env.items_dir / "gitops" / "bad.md").write_text("broken")
     argv = ["gitops/kube", "--title", "K", "--blocked-by", "gitops/bad", "--no-commit"]
     assert run(env, "new", *argv)[0] == 0
-    assert "blocked_by: [gitops/bad]" in (env.items_dir / "gitops" / "kube.md").read_text()
+    assert "blocked_by: [gitops/bad]" in (env.items_dir / "gitops" / "kube.md").read_text(
+        encoding="utf-8"
+    )
 
 
 def test_new_creates_the_group_folder_through_the_atomic_writer(env):
@@ -184,7 +188,7 @@ def test_set_changes_keys_sets_updated_keeps_the_body_and_commits(env):
         "gitops/kube: set status, waiting_on, next_check, prs\n"
         "chore(gitops/kube): set status, waiting_on, next_check, prs\n",
     )
-    assert path.read_text() == (
+    assert path.read_text(encoding="utf-8") == (
         "---\ntitle: Kubelogin client\nstatus: waiting\ngroup: gitops\nwaiting_on: Sam\n"
         f"next_check: 2026-12-01\nprs: [6]\nupdated: 2026-11-24\n---\n{body}"
     )
@@ -252,7 +256,7 @@ def test_set_accepts_a_blocker_that_exists(env):
     path = write_item(env.items_dir, "kube")
     write_item(env.items_dir, "other")
     assert run(env, "set", "kube", "blocked_by+=gitops/other", "--no-commit")[0] == 0
-    assert "blocked_by: [gitops/other]" in path.read_text()
+    assert "blocked_by: [gitops/other]" in path.read_text(encoding="utf-8")
 
 
 def test_set_refuses_a_closed_item(env):
@@ -337,7 +341,7 @@ def test_index_counts_sessions_from_sessions_tsv(env):
     write_item(env.items_dir, "kube", extra="sessions:\n- id: s0\n")
     (env.worklog_dir / "sessions.tsv").write_text("s1\tgitops/kube\t2026-11-20\n")
     run(env, "index")
-    assert "| 2 | – | 2026-11-24 |" in (env.worklog_dir / "INDEX.md").read_text()
+    assert "| 2 | – | 2026-11-24 |" in (env.worklog_dir / "INDEX.md").read_text(encoding="utf-8")
 
 
 def test_check_reports_legacy_sessions_unknown_blockers_and_bad_session_links(env):
@@ -376,7 +380,7 @@ def test_digest_counts_the_new_kinds_of_findings(env):
     env.tracker_session = lambda name: (_ for _ in ()).throw(RuntimeError("offline"))
     assert run(env, "digest")[0] == 0
     assert "(1 unknown blocker, 1 legacy sessions, 1 session links, 1 tracker failed)" in (
-        env.digest_file.read_text()
+        env.digest_file.read_text(encoding="utf-8")
     )
 
 
@@ -409,16 +413,16 @@ def test_migrate_dry_run_reports_links_and_saved_lines_and_changes_nothing(env):
 
 def test_migrate_apply_moves_the_links_strips_the_key_and_commits_each_item(env):
     a, b, c = _legacy(env)
-    untouched = c.read_text()
+    untouched = c.read_text(encoding="utf-8")
     git = _fake_git(env, _ok(), _ok(), _ok(), _ok())
     code, out = run(env, "migrate-sessions", "--apply")
     assert (code, out.splitlines()[-1]) == (0, "moved 3 links from 2 items; 7 fewer lines")
     assert _tsv(env) == (
         "s0\tgitops/a\t2026-11-20\ns1\tgitops/a\t2026-11-24\ns2\tgitops/b\t2026-11-24\n"
     )
-    assert a.read_text() == item_text()
-    assert b.read_text() == item_text(status="done")
-    assert c.read_text() == untouched
+    assert a.read_text(encoding="utf-8") == item_text()
+    assert b.read_text(encoding="utf-8") == item_text(status="done")
+    assert c.read_text(encoding="utf-8") == untouched
     header = "chore(gitops/a): move session links to sessions.tsv"
     assert git.calls[1][1] == ["commit", "-m", header, "--", "items/gitops/a.md", "sessions.tsv"]
     assert git.calls[3][1][-2:] == ["items/_done/gitops/b.md", "sessions.tsv"]
@@ -455,7 +459,10 @@ def test_migrate_stops_at_the_first_failed_commit(env):
     _fake_git(env, SimpleNamespace(returncode=128, stdout="", stderr="fatal: nope\n"))
     code, out = run(env, "migrate-sessions", "--apply")
     assert (code, out.splitlines()[-2:]) == (1, ["git add failed:", "fatal: nope"])
-    assert ("sessions" in a.read_text(), "sessions" in b.read_text()) == (False, True)
+    assert (
+        "sessions" in a.read_text(encoding="utf-8"),
+        "sessions" in b.read_text(encoding="utf-8"),
+    ) == (False, True)
 
 
 def test_migrate_warns_about_broken_items_it_cannot_migrate(env):

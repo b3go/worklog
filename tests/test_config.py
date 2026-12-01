@@ -1,10 +1,11 @@
+import json
 import re
 import tomllib
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from conftest import SCRIPT_DETECT
+from conftest import SCRIPT_DETECT, native
 
 from worklog.config import (
     CommandAuth,
@@ -40,6 +41,11 @@ GH_DEFAULT_AUTH = FirstAuth(
 )
 
 
+def _toml(path: Path) -> str:
+    """``path`` as a TOML basic string, escaped like ``render_config`` writes it."""
+    return json.dumps(str(path), ensure_ascii=False)
+
+
 def _parse(data):
     return parse_config(data, FILE, HOME)
 
@@ -68,7 +74,7 @@ def _tracker():
             "darwin",
             "/home/u/Library/Application Support/worklog/config.toml",
         ),
-        ({"XDG_CONFIG_HOME": "/x"}, "linux", "/x/worklog/config.toml"),
+        ({"XDG_CONFIG_HOME": str(native("/x"))}, "linux", native("/x/worklog/config.toml")),
         ({"XDG_CONFIG_HOME": "rel"}, "linux", "/home/u/.config/worklog/config.toml"),
         ({"XDG_CONFIG_HOME": ""}, "linux", "/home/u/.config/worklog/config.toml"),
         ({"WORKLOG_CONFIG": ""}, "linux", "/home/u/.config/worklog/config.toml"),
@@ -143,19 +149,19 @@ def test_load_config_reports_an_unreadable_file():
 
     with pytest.raises(ConfigError) as exc:
         load_config(FILE, read, HOME)
-    assert str(exc.value) == "/cfg/config.toml: cannot read: Permission denied"
+    assert str(exc.value) == f"{FILE}: cannot read: Permission denied"
 
 
 def test_load_config_reports_a_file_that_is_not_toml():
     with pytest.raises(ConfigError) as exc:
         load_config(FILE, lambda path: "wip_limit = \n", HOME)
-    assert str(exc.value).startswith("/cfg/config.toml: not TOML: Invalid value")
+    assert str(exc.value).startswith(f"{FILE}: not TOML: Invalid value")
 
 
 def test_load_config_names_the_file_and_the_key_of_a_schema_error():
     with pytest.raises(ConfigError) as exc:
         load_config(FILE, lambda path: "colour = 1\n", HOME)
-    assert str(exc.value) == "/cfg/config.toml: colour: unknown key"
+    assert str(exc.value) == f"{FILE}: colour: unknown key"
 
 
 # --------------------------------------------------------------- parse_config
@@ -180,10 +186,10 @@ def test_an_empty_file_is_a_fresh_setup_without_tracker_or_turn_holds():
 def test_parse_config_reads_every_key():
     data = {
         "data_dir": "~/data",
-        "roots": ["~/src", "/work"],
+        "roots": ["~/src", str(native("/work"))],
         "default_tracker": "b",
         "wip_limit": 1,
-        "groups": {"ops": "/work/ops", "home-lab": "~"},
+        "groups": {"ops": str(native("/work/ops")), "home-lab": "~"},
         "trackers": {
             "a": {**ADO, "finished_states": ["Done"]},
             "b": {
@@ -204,8 +210,8 @@ def test_parse_config_reads_every_key():
         path=FILE,
         from_file=True,
         data_dir=HOME / "data",
-        roots=(HOME / "src", Path("/work")),
-        groups={"ops": Path("/work/ops"), "home-lab": HOME},
+        roots=(HOME / "src", native("/work")),
+        groups={"ops": native("/work/ops"), "home-lab": HOME},
         trackers={
             "a": Tracker("a", "azure-devops", ADO["url"], frozenset({"Done"}), EnvAuth("PAT")),
             "b": Tracker(
@@ -246,8 +252,8 @@ def test_a_single_tracker_is_the_default_one():
     ("auth", "expected"),
     [
         (
-            {"method": "python", "path": "/p", "factory": "pkg.mod:make"},
-            PythonAuth(Path("/p"), "pkg.mod:make"),
+            {"method": "python", "path": str(native("/p")), "factory": "pkg.mod:make"},
+            PythonAuth(native("/p"), "pkg.mod:make"),
         ),
         ({"method": "env", "var": "AZDO_PAT"}, EnvAuth("AZDO_PAT")),
         ({"method": "keyring", "service": "s", "user": "u"}, KeyringAuth("s", "u")),
@@ -446,8 +452,8 @@ def test_default_tracker_names_one_of_several():
 def test_render_config_of_the_built_in_defaults():
     text = render_config(Config(path=FILE), Path("/w"), "WORKLOG_DATA")
     assert text == (
-        "# source: built-in defaults; no file at /cfg/config.toml\n"
-        'data_dir = "/w"  # WORKLOG_DATA\n'
+        f"# source: built-in defaults; no file at {FILE}\n"
+        f"data_dir = {_toml(Path('/w'))}  # WORKLOG_DATA\n"
         "# roots: the home folder  # default\n"
         "# default_tracker: none, no tracker lookups\n"
         "wip_limit = 3  # default\n"
@@ -468,7 +474,7 @@ def test_render_config_names_the_layout_file_and_its_root_as_the_default_roots()
     text = render_config(config, Path("/w"), "file")
     assert (text.splitlines()[2], text.split("\n\n")[3]) == (
         "# roots: the root of the layout file  # default",
-        '[layout]  # file\nfile = "/w/layout.yaml"\n',
+        f"[layout]  # file\nfile = {_toml(Path('/w/layout.yaml'))}\n",
     )
 
 
@@ -476,7 +482,7 @@ def test_render_config_without_a_path_or_tracker():
     text = render_config(Config(trackers={}, default_tracker=""), Path("/w"), "default")
     assert text.splitlines()[:5] == [
         "# source: built-in defaults",
-        'data_dir = "/w"  # default',
+        f"data_dir = {_toml(Path('/w'))}  # default",
         "# roots: the home folder  # default",
         "# default_tracker: none, no tracker lookups",
         "wip_limit = 3  # default",
@@ -484,15 +490,15 @@ def test_render_config_without_a_path_or_tracker():
 
 
 FULL = {
-    "data_dir": "/data",
-    "roots": ["/src"],
+    "data_dir": str(native("/data")),
+    "roots": [str(native("/src"))],
     "wip_limit": 4,
-    "groups": {"ops": "/src/ops"},
+    "groups": {"ops": str(native("/src/ops"))},
     "default_tracker": "a",
     "trackers": {
         "a": {**ADO, "auth": {"method": "command", "argv": ["pass", "ado"]}},
         "b": {**ADO, "auth": {"method": "keyring", "service": "s", "user": "u"}},
-        "c": {**ADO, "auth": {"method": "python", "path": "/p", "factory": "m:f"}},
+        "c": {**ADO, "auth": {"method": "python", "path": str(native("/p")), "factory": "m:f"}},
         "d": ADO,
     },
     "stop": {"hold": False},
@@ -501,17 +507,17 @@ FULL = {
 
 def test_render_config_marks_what_the_file_set_and_reads_back_to_the_same_config():
     config = _parse(FULL)
-    text = render_config(config, Path("/data"), "file")
+    text = render_config(config, native("/data"), "file")
     assert text.splitlines()[:6] == [
-        "# source: /cfg/config.toml",
-        'data_dir = "/data"  # file',
-        'roots = ["/src"]  # file',
+        f"# source: {FILE}",
+        f"data_dir = {_toml(native('/data'))}  # file",
+        f"roots = [{_toml(native('/src'))}]  # file",
         'default_tracker = "a"  # file',
         "wip_limit = 4  # file",
         "",
     ]
     assert "[detect]  # default" in text
-    assert '[groups]  # file\nops = "/src/ops"\n' in text
+    assert f"[groups]  # file\nops = {_toml(native('/src/ops'))}\n" in text
     assert _parse(tomllib.loads(text)) == replace(config, keys=frozenset(FULL) | {"detect"})
 
 
@@ -565,7 +571,7 @@ def _no_call(arg):
             {},
             {Path("/p"): False},
             None,
-            ["trackers.work.auth.path: /p is not a directory"],
+            [f"trackers.work.auth.path: {Path('/p')} is not a directory"],
         ),
         (EnvAuth("PAT"), {"PAT": "x"}, None, None, []),
         (EnvAuth("PAT"), {"PAT": ""}, None, None, ["trackers.work.auth.var: PAT is not set"]),

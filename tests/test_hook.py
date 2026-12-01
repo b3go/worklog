@@ -1,8 +1,7 @@
 from dataclasses import replace
-from pathlib import Path
 
 import pytest
-from conftest import TODAY, ado_default, item_text, layout_data
+from conftest import TODAY, ado_default, item_text, layout_data, native
 
 from worklog.hook import (
     ATTACH_HINT,
@@ -24,7 +23,9 @@ from worklog.ledger import LedgerRecord
 build_context = ado_default(build_context)
 
 LAYOUT = parse_layout(layout_data())
-WORKLOG = Path("/w")
+WORKLOG = native("/w")
+SRC = native("/src")
+GITOPS = SRC / "gitops"
 # The always-on rules every session under a root gets, written out once.
 RULES = (
     "Worklog rules:\n"
@@ -58,28 +59,28 @@ def test_hook_output_keeps_an_empty_context():
 
 
 def test_context_is_empty_outside_the_root_even_with_open_items():
-    assert context({"cwd": "/home/u", "session_id": "s1"}, [item()]) == ""
+    assert context({"cwd": str(native("/home/u")), "session_id": "s1"}, [item()]) == ""
 
 
 def test_context_is_empty_for_a_sibling_whose_name_only_shares_the_root_prefix():
-    assert context({"cwd": "/srcx/gitops", "session_id": "s1"}) == ""
+    assert context({"cwd": str(native("/srcx/gitops")), "session_id": "s1"}) == ""
 
 
 def test_context_for_a_group_root_without_items_asks_to_attach():
-    assert context({"cwd": "/src/gitops", "session_id": "s1"}) == (
-        "Worklog: session s1.\nGroup: gitops (/src/gitops).\n" + HINT
+    assert context({"cwd": str(native("/src/gitops")), "session_id": "s1"}) == (
+        f"Worklog: session s1.\nGroup: gitops ({GITOPS}).\n" + HINT
     )
 
 
 def test_context_includes_remote_control_id_in_the_header():
-    text = context({"cwd": "/src/gitops", "session_id": "s1"}, rc="rc-9")
+    text = context({"cwd": str(native("/src/gitops")), "session_id": "s1"}, rc="rc-9")
     assert text.splitlines()[0] == "Worklog: session s1 (Remote Control rc-9)."
 
 
 def test_context_refuses_input_without_a_cwd_and_names_a_missing_session_unknown():
     with pytest.raises(ValueError, match=r"^hook input has no cwd string$"):
         context({})
-    assert context({"cwd": "/src/gitops", "session_id": None}).splitlines()[0] == (
+    assert context({"cwd": str(native("/src/gitops")), "session_id": None}).splitlines()[0] == (
         "Worklog: session unknown."
     )
 
@@ -90,9 +91,9 @@ def test_context_outside_any_group_lists_open_items_of_all_groups():
         item("tool", group="tooling", title="Tooling", updated="2026-11-20"),
         item("old", status="done", title="Finished"),
     ]
-    assert context({"cwd": "/src/loose", "session_id": "s1"}, items) == (
+    assert context({"cwd": str(native("/src/loose")), "session_id": "s1"}, items) == (
         "Worklog: session s1.\n"
-        "Not in a group folder (/src/loose). Real work belongs in /src/<group> "
+        f"Not in a group folder ({SRC / 'loose'}). Real work belongs in {SRC}/<group> "
         "so sessions and memory are shared.\n"
         "Active:\n"
         "- gitops/kube [active] Kubelogin — updated 2026-11-24\n"
@@ -120,14 +121,14 @@ def test_context_at_the_root_shows_needs_you_then_active_then_due_and_counts_the
             extra="sessions:\n- id: s1\n  started: 2026-11-20\n",
         ),
     ]
-    assert context({"cwd": "/src", "session_id": "s1"}, items) == (
+    assert context({"cwd": str(native("/src")), "session_id": "s1"}, items) == (
         "Worklog: session s1.\n"
-        "Not in a group folder (/src). Real work belongs in /src/<group> "
+        f"Not in a group folder ({SRC}). Real work belongs in {SRC}/<group> "
         "so sessions and memory are shared.\n"
         "This session is attached to:\n"
         "gitops/attached — Attached\n"
         "Status: waiting on Sam (check 2026-11-30), owner external · updated 2026-11-24\n"
-        "File: /w/items/gitops/attached.md\n"
+        f"File: {WORKLOG / 'items' / 'gitops' / 'attached.md'}\n"
         "\n"
         "## State & next steps\n"
         "(empty)\n"
@@ -141,13 +142,15 @@ def test_context_at_the_root_shows_needs_you_then_active_then_due_and_counts_the
         "Due:\n"
         "- gitops/due [waiting] Due — waiting on Spencer (check 2026-11-24) — "
         "updated 2026-11-24 — DUE: follow up\n"
-        "4 waiting or parked items not shown; `worklog index` writes /w/INDEX.md.\n" + RULES
+        f"4 waiting or parked items not shown; `worklog index` writes {WORKLOG}/INDEX.md.\n" + RULES
     )
 
 
 def test_context_at_the_root_lists_waiting_on_you_even_when_its_check_is_far_off():
     mine = "owner: me\nwaiting_on: run finish\nnext_check: 2027-01-01\n"
-    text = context({"cwd": "/src", "session_id": "s1"}, [item("m", status="waiting", extra=mine)])
+    text = context(
+        {"cwd": str(native("/src")), "session_id": "s1"}, [item("m", status="waiting", extra=mine)]
+    )
     assert text.splitlines()[2:4] == [
         "Needs you:",
         "- gitops/m [waiting on you] Kubelogin client — run finish (check 2027-01-01) "
@@ -157,9 +160,9 @@ def test_context_at_the_root_lists_waiting_on_you_even_when_its_check_is_far_off
 
 def test_context_at_the_root_warns_once_above_the_wip_limit_counting_attached_items():
     items = [item(f"a{n}") for n in range(3)]
-    quiet = context({"cwd": "/src", "session_id": "s1"}, items)
+    quiet = context({"cwd": str(native("/src")), "session_id": "s1"}, items)
     items.append(item("b", extra="sessions:\n- id: s1\n  started: 2026-11-20\n"))
-    loud = context({"cwd": "/src", "session_id": "s1"}, items)
+    loud = context({"cwd": str(native("/src")), "session_id": "s1"}, items)
     warning = "WIP: 4 active items, limit 3; finish, park or set some waiting before starting more."
     assert ("WIP" in quiet, loud.splitlines().count(warning)) == (False, 1)
 
@@ -168,7 +171,7 @@ def test_context_in_a_group_marks_items_waiting_on_you_and_ignores_the_wip_limit
     mine = "owner: me\nwaiting_on: run finish\nnext_check: 2026-12-20\n"
     items = [item(f"a{n}") for n in range(4)]
     items.append(item("m", status="waiting", title="Mine", extra=mine))
-    text = context({"cwd": "/src/gitops", "session_id": "s1"}, items)
+    text = context({"cwd": str(native("/src/gitops")), "session_id": "s1"}, items)
     assert "WIP" not in text
     assert (
         "- gitops/m [waiting on you] Mine — run finish (check 2026-12-20) — updated 2026-11-24"
@@ -177,9 +180,9 @@ def test_context_in_a_group_marks_items_waiting_on_you_and_ignores_the_wip_limit
 
 
 def test_context_in_the_home_folder_points_to_the_group_folders():
-    assert context({"cwd": "/", "session_id": "s1"}, [item()]) == (
-        "Worklog: this session started in the home folder. Work on a repo under /src "
-        "belongs in /src/<group>; suggest the user run `/cd /src/<group>` before it starts."
+    assert context({"cwd": str(native("/")), "session_id": "s1"}, [item()]) == (
+        f"Worklog: this session started in the home folder. Work on a repo under {SRC} "
+        f"belongs in {SRC}/<group>; suggest the user run `/cd {SRC}/<group>` before it starts."
     )
 
 
@@ -190,9 +193,9 @@ def test_context_in_a_group_lists_only_that_groups_open_items_including_waiting(
         item("d", status="done", title="Done one"),
         item("other", group="tooling", title="Elsewhere"),
     ]
-    assert context({"cwd": "/src/gitops", "session_id": "s1"}, items) == (
+    assert context({"cwd": str(native("/src/gitops")), "session_id": "s1"}, items) == (
         "Worklog: session s1.\n"
-        "Group: gitops (/src/gitops).\n"
+        f"Group: gitops ({GITOPS}).\n"
         "Open items in gitops:\n"
         "- gitops/a [active] Active one — updated 2026-11-24\n"
         "- gitops/w [waiting] Waiting one — waiting on Sam (check 2026-11-30) — "
@@ -201,11 +204,11 @@ def test_context_in_a_group_lists_only_that_groups_open_items_including_waiting(
 
 
 def test_context_warns_when_started_inside_a_repo_of_the_group():
-    assert context({"cwd": "/src/gitops/app/deep/dir", "session_id": "s1"}) == (
+    assert context({"cwd": str(native("/src/gitops/app/deep/dir")), "session_id": "s1"}) == (
         "Worklog: session s1.\n"
-        "Group: gitops (/src/gitops).\n"
+        f"Group: gitops ({GITOPS}).\n"
         "WARNING: started inside app, not the group root, so this session is filed "
-        "under app instead of gitops. Suggest the user run `/cd /src/gitops` to move it.\n" + HINT
+        f"under app instead of gitops. Suggest the user run `/cd {GITOPS}` to move it.\n" + HINT
     )
 
 
@@ -217,14 +220,14 @@ def test_attached_session_gets_its_item_shown_inline_and_no_attach_hint():
         body="## Goal\n\nShip.\n\n## State & next steps\n\nPR open.\n\n## Decisions & gotchas\n",
     )
     other = item("other", title="Other", updated="2026-11-22")
-    assert context({"cwd": "/src/gitops", "session_id": "s1"}, [attached, other]) == (
+    assert context({"cwd": str(native("/src/gitops")), "session_id": "s1"}, [attached, other]) == (
         "Worklog: session s1.\n"
-        "Group: gitops (/src/gitops).\n"
+        f"Group: gitops ({GITOPS}).\n"
         "This session is attached to:\n"
         "gitops/kube — Kubelogin\n"
         "Status: active · updated 2026-11-24\n"
         "Work 101 <https://ado.example.com/DefaultCollection/_workitems/edit/101>, 102 <https://ado.example.com/DefaultCollection/_workitems/edit/102>\n"
-        "File: /w/items/gitops/kube.md\n"
+        f"File: {WORKLOG / 'items' / 'gitops' / 'kube.md'}\n"
         "\n"
         "## State & next steps\n"
         "PR open.\n"
@@ -235,7 +238,9 @@ def test_attached_session_gets_its_item_shown_inline_and_no_attach_hint():
 
 def test_an_open_item_line_names_its_work_items():
     items = [item("kube", title="Kube", extra="ado: [7, 8]\n")]
-    assert context({"cwd": "/src/gitops", "session_id": "s1"}, items).splitlines()[2:4] == [
+    assert context({"cwd": str(native("/src/gitops")), "session_id": "s1"}, items).splitlines()[
+        2:4
+    ] == [
         "Open items in gitops:",
         "- gitops/kube [active] Kube — Work 7, 8 — updated 2026-11-24",
     ]
@@ -243,14 +248,16 @@ def test_an_open_item_line_names_its_work_items():
 
 def test_a_session_linked_in_sessions_tsv_counts_as_attached():
     attached = replace(item("kube", title="Kubelogin"), linked=("s1",))
-    text = context({"cwd": "/src/gitops", "session_id": "s1"}, [attached])
+    text = context({"cwd": str(native("/src/gitops")), "session_id": "s1"}, [attached])
     assert text.splitlines()[2:4] == ["This session is attached to:", "gitops/kube — Kubelogin"]
 
 
 def test_the_attached_state_section_is_capped_at_forty_lines():
     state = "".join(f"line {n}\n" for n in range(1, 46))
     attached = replace(item("kube", body=f"## State & next steps\n{state}"), linked=("s1",))
-    lines = context({"cwd": "/src/gitops", "session_id": "s1"}, [attached]).splitlines()
+    lines = context(
+        {"cwd": str(native("/src/gitops")), "session_id": "s1"}, [attached]
+    ).splitlines()
     assert lines[-8:-5] == [
         "line 39",
         "line 40",
@@ -263,13 +270,13 @@ def test_attached_item_of_another_group_is_still_listed_and_not_repeated_as_open
         "tool", group="tooling", title="Tooling",
         extra="sessions:\n- id: s1\n  started: 2026-11-20\n",
     )  # fmt: skip
-    assert context({"cwd": "/src/gitops", "session_id": "s1"}, [attached]) == (
+    assert context({"cwd": str(native("/src/gitops")), "session_id": "s1"}, [attached]) == (
         "Worklog: session s1.\n"
-        "Group: gitops (/src/gitops).\n"
+        f"Group: gitops ({GITOPS}).\n"
         "This session is attached to:\n"
         "tooling/tool — Tooling\n"
         "Status: active · updated 2026-11-24\n"
-        "File: /w/items/tooling/tool.md\n"
+        f"File: {WORKLOG / 'items' / 'tooling' / 'tool.md'}\n"
         "\n"
         "## State & next steps\n"
         "(empty)\n" + RULES
@@ -281,7 +288,9 @@ def test_attached_done_item_is_listed_as_attached():
         "fin", status="done", title="Finished",
         extra="sessions:\n- id: s1\n  started: 2026-11-20\n",
     )  # fmt: skip
-    lines = context({"cwd": "/src/gitops", "session_id": "s1"}, [attached]).splitlines()
+    lines = context(
+        {"cwd": str(native("/src/gitops")), "session_id": "s1"}, [attached]
+    ).splitlines()
     assert lines[2:5] == [
         "This session is attached to:",
         "gitops/fin — Finished",
@@ -292,7 +301,9 @@ def test_attached_done_item_is_listed_as_attached():
 def test_item_untouched_for_exactly_seven_days_is_not_stale_but_eight_is():
     seven = item("seven", updated="2026-11-17", title="Seven")
     eight = item("eight", updated="2026-11-16", title="Eight")
-    lines = context({"cwd": "/src/gitops", "session_id": "s1"}, [seven, eight]).splitlines()
+    lines = context(
+        {"cwd": str(native("/src/gitops")), "session_id": "s1"}, [seven, eight]
+    ).splitlines()
     assert lines[3:5] == [
         "- gitops/seven [active] Seven — updated 2026-11-17",
         "- gitops/eight [active] Eight — updated 2026-11-16 — STALE: update it, or set it "
@@ -305,7 +316,9 @@ def test_done_item_is_never_flagged_stale_when_attached():
         "old", status="done", updated="2026-01-01", title="Old",
         extra="sessions:\n- id: s1\n  started: 2026-01-01\n",
     )  # fmt: skip
-    assert "STALE" not in context({"cwd": "/src/gitops", "session_id": "s1"}, [attached])
+    assert "STALE" not in context(
+        {"cwd": str(native("/src/gitops")), "session_id": "s1"}, [attached]
+    )
 
 
 def _attached(slug, sid="s1", group="gitops"):
@@ -346,7 +359,7 @@ def test_hook_output_adds_the_title_only_when_given():
     }
 
 
-STOP_EVENT = {"session_id": "s1", "cwd": "/src/gitops"}
+STOP_EVENT = {"session_id": "s1", "cwd": str(native("/src/gitops"))}
 
 
 def applies(event=None, items=(), oneoffs=()):
@@ -361,9 +374,9 @@ def test_stop_applies_to_an_unattached_session_under_the_root():
     "event",
     [
         {**STOP_EVENT, "stop_hook_active": True},
-        {**STOP_EVENT, "cwd": "/elsewhere"},
+        {**STOP_EVENT, "cwd": str(native("/elsewhere"))},
         {**STOP_EVENT, "cwd": None},
-        {"cwd": "/src/gitops"},
+        {"cwd": str(native("/src/gitops"))},
     ],
 )
 def test_stop_does_not_apply_while_holding_outside_the_root_or_without_ids(event):
@@ -466,25 +479,29 @@ def test_stop_notice_shows_a_message_without_blocking():
 
 def test_context_at_the_root_warns_above_the_configured_wip_limit():
     items = [item(f"a{n}") for n in range(2)]
-    event = {"cwd": "/src", "session_id": "s1"}
+    event = {"cwd": str(native("/src")), "session_id": "s1"}
     one = build_context(event, LAYOUT, items, "", TODAY, WORKLOG, wip_limit=1)
     two = build_context(event, LAYOUT, items, "", TODAY, WORKLOG, wip_limit=2)
     warning = "WIP: 2 active items, limit 1; finish, park or set some waiting before starting more."
     assert (warning in one.splitlines(), "WIP" in two) == (True, False)
 
 
-ROOTED = replace(LAYOUT, roots=(Path("/src"), Path("/work")))
+ROOTED = replace(LAYOUT, roots=(SRC, native("/work")))
 
 
 def test_context_covers_a_session_under_any_configured_root():
-    text = build_context({"cwd": "/work/x", "session_id": "s1"}, ROOTED, [], "", TODAY, WORKLOG)
-    outside = build_context({"cwd": "/work/x", "session_id": "s1"}, LAYOUT, [], "", TODAY, WORKLOG)
+    text = build_context(
+        {"cwd": str(native("/work/x")), "session_id": "s1"}, ROOTED, [], "", TODAY, WORKLOG
+    )
+    outside = build_context(
+        {"cwd": str(native("/work/x")), "session_id": "s1"}, LAYOUT, [], "", TODAY, WORKLOG
+    )
     assert (text.splitlines()[0], outside) == ("Worklog: session s1.", "")
 
 
 def test_stop_applies_under_any_configured_root_and_nowhere_else():
     def under(cwd, layout):
-        return stop_applies({"session_id": "s1", "cwd": cwd}, layout, [], set())
+        return stop_applies({"session_id": "s1", "cwd": str(native(cwd))}, layout, [], set())
 
     assert [under("/work/x", ROOTED), under("/work/x", LAYOUT), under("/other", ROOTED)] == [
         True,
@@ -495,7 +512,7 @@ def test_stop_applies_under_any_configured_root_and_nowhere_else():
 
 def test_drift_candidates_cover_a_session_under_any_configured_root():
     attached = item("kube", extra="repos: [app]\nsessions:\n- id: s1\n  started: 2026-11-20\n")
-    event = {"session_id": "s1", "cwd": "/work/x"}
+    event = {"session_id": "s1", "cwd": str(native("/work/x"))}
     assert [
         drift_candidates(event, ROOTED, [attached], lambda ref: False),
         drift_candidates(event, LAYOUT, [attached], lambda ref: False),

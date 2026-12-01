@@ -2,7 +2,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from conftest import layout_data
+from conftest import layout_data, native
 
 from worklog.encoding import project_dir_name
 from worklog.inventory import (
@@ -39,35 +39,47 @@ class FakeGit:
 # ----------------------------------------------------------- project_groups
 
 
+def project(posix: str) -> str:
+    """The Claude project dir name of a rooted test path on this platform."""
+    return project_dir_name(str(native(posix)))
+
+
 def test_project_groups_maps_group_dirs_repos_worktrees_and_projects_to_the_group():
     assert project_groups(parse_layout(layout_data())) == {
-        "-src-gitops": "gitops",
-        "-src-repos-app-manifests": "gitops",
-        "-src-k8s-admin": "gitops",
-        "-src-repos-app-manifests-obs": "gitops",
-        "-src-microk8s": "gitops",
-        "-src-tooling": "tooling",
-        "-src-agent-skills": "tooling",
+        project("/src/gitops"): "gitops",
+        project("/src/repos/app-manifests"): "gitops",
+        project("/src/k8s-admin"): "gitops",
+        project("/src/repos/app-manifests-obs"): "gitops",
+        project("/src/microk8s"): "gitops",
+        project("/src/tooling"): "tooling",
+        project("/src/agent-skills"): "tooling",
     }
 
 
 def test_project_groups_uses_the_old_location_not_the_new_folder_name():
     data = layout_data()
     names = project_groups(parse_layout(data))
-    assert project_dir_name("/src/gitops/app-manifests") not in names
+    assert project("/src/gitops/app-manifests") not in names
 
 
 def test_project_groups_replaces_non_alphanumerics_in_the_directory_name():
-    data = {"root": "/s", "groups": {"g": {"repos": {"Acme.Telemetry": "t"}}}}
-    assert project_groups(parse_layout(data)) == {"-s-g": "g", "-s-Acme-Telemetry": "g"}
+    data = {"root": str(native("/s")), "groups": {"g": {"repos": {"Acme.Telemetry": "t"}}}}
+    assert project_groups(parse_layout(data)) == {
+        project("/s/g"): "g",
+        project("/s/Acme.Telemetry"): "g",
+    }
 
 
 def test_project_groups_lets_the_later_group_win_a_shared_project():
     data = {
-        "root": "/s",
+        "root": str(native("/s")),
         "groups": {"a": {"projects": ["shared"]}, "b": {"projects": ["shared"]}},
     }
-    assert project_groups(parse_layout(data)) == {"-s-a": "a", "-s-b": "b", "-s-shared": "b"}
+    assert project_groups(parse_layout(data)) == {
+        project("/s/a"): "a",
+        project("/s/b"): "b",
+        project("/s/shared"): "b",
+    }
 
 
 # ---------------------------------------------------------- render_sessions
@@ -221,7 +233,7 @@ def test_repo_state_of_a_clean_clone_with_upstream():
     git = _git(track="origin/main [ahead 1]")
     state = repo_state(REPO, ROOT, git, lambda r: None)
     assert state == RepoState(
-        "g/app", "", "main", 0, "origin/main [ahead 1]", "2026-11-20", "https://h/x.git"
+        str(Path("g/app")), "", "main", 0, "origin/main [ahead 1]", "2026-11-20", "https://h/x.git"
     )
     assert len(git.calls) == 5
 
@@ -265,13 +277,13 @@ def test_repo_state_reports_empty_fields_when_every_git_command_fails():
         ]
     )
     assert repo_state(REPO, ROOT, failing, lambda r: None) == RepoState(
-        "g/app", "", "", 0, "", "", ""
+        str(Path("g/app")), "", "", 0, "", "", ""
     )
 
 
 def test_repo_state_relativises_the_main_of_a_linked_worktree():
     state = repo_state(REPO, ROOT, _git(), lambda r: ROOT / "g" / "main")
-    assert state.main == "g/main"
+    assert state.main == str(Path("g/main"))
 
 
 def test_repo_state_leaves_main_empty_when_it_is_outside_the_root():

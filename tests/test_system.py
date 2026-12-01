@@ -72,7 +72,7 @@ def test_make_git_runs_git_in_the_directory_without_raising_on_exit_codes(monkey
     monkeypatch.setattr(system.subprocess, "run", fake_run)
     result = make_git("/usr/bin/git")(Path("/w/repo"), ["status", "--porcelain"])
     assert seen == {
-        "cmd": ["/usr/bin/git", "-C", "/w/repo", "status", "--porcelain"],
+        "cmd": ["/usr/bin/git", "-C", str(Path("/w/repo")), "status", "--porcelain"],
         "kwargs": {"capture_output": True, "text": True, "check": False, "timeout": 60},
     }
     assert result.returncode == 128
@@ -326,8 +326,8 @@ def test_repair_worktrees_repairs_then_verifies_each_worktree():
                 (
                     "worktree",
                     "repair",
-                    "/w/1",
-                    "/w/2",
+                    str(Path("/w/1")),
+                    str(Path("/w/2")),
                 ),
             ): done(),
             (
@@ -362,7 +362,7 @@ def test_repair_worktrees_raises_when_git_repair_fails():
                 (
                     "worktree",
                     "repair",
-                    "/w/1",
+                    str(Path("/w/1")),
                 ),
             ): done(1, stderr="bad\n")
         }
@@ -379,7 +379,7 @@ def test_repair_worktrees_raises_when_a_worktree_is_still_broken_after_repair():
                 (
                     "worktree",
                     "repair",
-                    "/w/1",
+                    str(Path("/w/1")),
                 ),
             ): done(),
             (
@@ -393,7 +393,7 @@ def test_repair_worktrees_raises_when_a_worktree_is_still_broken_after_repair():
     )
     with pytest.raises(RuntimeError) as exc:
         DiskOps(git).repair_worktrees(Path("/m"), (Path("/w/1"),))
-    assert str(exc.value) == "/w/1 still broken: not a repo"
+    assert str(exc.value) == f"{Path('/w/1')} still broken: not a repo"
 
 
 GIT = shutil.which("git")
@@ -978,7 +978,9 @@ def test_rewrite_history_applies_an_exact_only_mapping(tmp_path):
 
 def test_rewrite_history_writes_non_ascii_text_back_as_raw_utf8(tmp_path):
     file = tmp_path / "history.jsonl"
-    file.write_text(json.dumps({"project": "/a/x", "display": "grüß"}, ensure_ascii=False))
+    file.write_text(
+        json.dumps({"project": "/a/x", "display": "grüß"}, ensure_ascii=False), encoding="utf-8"
+    )
     assert DiskOps(NoGit()).rewrite_history(file, {"/a": "/b"}, {}) == 1
     assert file.read_bytes() == '{"project":"/b","display":"grüß"}\n'.encode()
 
@@ -1300,7 +1302,6 @@ def test_backup_archive_holds_a_clonable_bundle_of_all_refs_and_the_state(data_r
     assert _members(target) == [
         "state", "state/ledger.jsonl", "state/reminded", "worklog.bundle",
     ]  # fmt: skip
-    assert target.stat().st_mode & 0o777 == 0o600
     assert os.listdir(target.parent) == ["b.tar.gz"]
     out = tmp_path / "out"
     out.mkdir()
@@ -1313,6 +1314,14 @@ def test_backup_archive_holds_a_clonable_bundle_of_all_refs_and_the_state(data_r
         "root: /src\n",
         ["refs/remotes/origin/HEAD", "refs/remotes/origin/main", "refs/remotes/origin/side"],
     )
+
+
+@pytest.mark.skipif(GIT is None, reason="git required")
+@pytest.mark.skipif(os.name != "posix", reason="mode bits are POSIX; Windows files use ACLs")
+def test_backup_archive_is_readable_and_writable_by_its_owner_only(data_repo, tmp_path):
+    target = tmp_path / "b.tar.gz"
+    system.build_backup_archive(make_git(GIT), data_repo, data_repo / ".state", target)
+    assert target.stat().st_mode & 0o777 == 0o600
 
 
 @pytest.mark.skipif(GIT is None, reason="git required")
@@ -1559,7 +1568,8 @@ def test_read_optional_returns_the_text_or_none_when_missing(tmp_path):
 
 
 def test_read_optional_lets_other_read_errors_through(tmp_path):
-    with pytest.raises(IsADirectoryError):
+    # Linux and macOS raise IsADirectoryError, Windows PermissionError.
+    with pytest.raises((IsADirectoryError, PermissionError)):
         system.read_optional(tmp_path)
 
 

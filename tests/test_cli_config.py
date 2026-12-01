@@ -9,7 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from conftest import ado_config, write_item
+from conftest import ado_config, native, set_home, write_item
 from test_cli import (
     DIGEST_NOW,
     SID,
@@ -34,6 +34,12 @@ from worklog.config import config_path, load_config, render_config
 from worklog.system import read_optional
 
 __all__ = ["env"]  # fixture used by name
+
+
+def toml(path) -> str:
+    """``path`` as a TOML basic string, escaped like ``render_config`` writes it."""
+    return json.dumps(str(path), ensure_ascii=False)
+
 
 TRACKER = """
 [trackers.work]
@@ -65,13 +71,13 @@ def test_config_prints_the_built_in_defaults(env):
 
 
 def test_config_prints_the_file_and_where_the_data_dir_came_from(env):
-    path = _configure(env, f'data_dir = "{env.worklog_dir}"\nwip_limit = 2\n')
+    path = _configure(env, f"data_dir = {toml(env.worklog_dir)}\nwip_limit = 2\n")
     code, out = run(env, "config")
     assert (code, out.splitlines()[:5]) == (
         0,
         [
             f"# source: {path}",
-            f'data_dir = "{env.worklog_dir}"  # file',
+            f"data_dir = {toml(env.worklog_dir)}  # file",
             "# roots: the root of the layout file  # default",
             "# default_tracker: none, no tracker lookups",
             "wip_limit = 2  # file",
@@ -82,7 +88,7 @@ def test_config_prints_the_file_and_where_the_data_dir_came_from(env):
 def test_config_names_the_environment_as_the_data_dir_source(env):
     env.environ = {"WORKLOG_DATA": str(env.worklog_dir)}
     assert run(env, "config")[1].splitlines()[1] == (
-        f'data_dir = "{env.worklog_dir}"  # WORKLOG_DATA'
+        f"data_dir = {toml(env.worklog_dir)}  # WORKLOG_DATA"
     )
 
 
@@ -129,7 +135,7 @@ def _run(monkeypatch, env, config_text, *argv):
     path = env.home / "config.toml"
     path.write_text(config_text, encoding="utf-8")
     monkeypatch.setenv("WORKLOG_CONFIG", str(path))
-    monkeypatch.setenv("HOME", str(env.home))
+    set_home(monkeypatch, env.home)
     monkeypatch.setattr(sys, "argv", ["worklog", *argv])
     return path
 
@@ -137,11 +143,11 @@ def _run(monkeypatch, env, config_text, *argv):
 def test_run_takes_the_data_dir_from_the_config_file(env, monkeypatch, capsys):
     write_layout(env)
     monkeypatch.delenv("WORKLOG_DATA", raising=False)
-    path = _run(monkeypatch, env, f'data_dir = "{env.worklog_dir}"\n', "config")
+    path = _run(monkeypatch, env, f"data_dir = {toml(env.worklog_dir)}\n", "config")
     assert cli.run() == 0
     assert capsys.readouterr().out.splitlines()[:2] == [
         f"# source: {path}",
-        f'data_dir = "{env.worklog_dir}"  # file',
+        f"data_dir = {toml(env.worklog_dir)}  # file",
     ]
 
 
@@ -240,7 +246,9 @@ def test_session_start_knows_a_configured_group_outside_the_root(env):
     write_layout(env)
     lab = env.home / "lab"
     lab.mkdir()
-    _configure(env, f'roots = ["{env.home / "src"}", "{lab}"]\n[groups]\nlab = "{lab}"\n')
+    _configure(
+        env, f"roots = [{toml(env.home / 'src')}, {toml(lab)}]\n[groups]\nlab = {toml(lab)}\n"
+    )
     event = {"session_id": SID, "cwd": str(lab)}
     out = run(env, "session-start", stdin=json.dumps(event))[1]
     context = json.loads(out)["hookSpecificOutput"]["additionalContext"]
@@ -335,7 +343,7 @@ def test_config_check_finds_an_auth_command_that_is_not_on_the_path(env):
 
 
 def test_configured_session_takes_the_token_a_command_prints(env):
-    command = f'{{method = "command", argv = ["{sys.executable}", "-c", "print(42)"]}}'
+    command = f'{{method = "command", argv = [{toml(sys.executable)}, "-c", "print(42)"]}}'
     _configure(env, TRACKER.replace('{method = "env", var = "PAT"}', command))
     session = cli.configured_session(env.config.trackers["work"], {})
     assert session._authorization == "Basic " + base64.b64encode(b":42").decode()
@@ -369,7 +377,12 @@ def test_run_reads_the_config_from_the_home_config_folder(env, monkeypatch, caps
 
 @pytest.mark.parametrize(
     ("override", "expected"),
-    [(None, ".claude"), ("", ".claude"), ("/srv/cc", "/srv/cc"), ("~/cc", "cc")],
+    [
+        (None, ".claude"),
+        ("", ".claude"),
+        (str(native("/srv/cc")), native("/srv/cc")),
+        ("~/cc", "cc"),
+    ],
 )
 def test_run_reads_claude_state_from_claude_config_dir(env, monkeypatch, override, expected):
     seen = []

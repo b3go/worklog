@@ -55,7 +55,7 @@ def test_show_prints_title_status_blockers_ids_file_and_the_state_section():
         "Work 1 <https://ado.example.com/DefaultCollection/_workitems/edit/1>, "
         "2 <https://ado.example.com/DefaultCollection/_workitems/edit/2> · PRs !7 · "
         "Repos r@feat/x, s\n"
-        "File: /w/items/gitops/kube.md\n"
+        f"File: {FILE}\n"
         "\n"
         "## State & next steps\n"
         "- PR open\n"
@@ -68,7 +68,7 @@ def test_show_full_prints_the_whole_body_without_surrounding_blank_lines():
     assert show_text(item, [item], FILE, full=True) == (
         "gitops/kube — Kubelogin client\n"
         "Status: active · updated 2026-11-24\n"
-        "File: /w/items/gitops/kube.md\n"
+        f"File: {FILE}\n"
         "\n" + BODY.rstrip("\n")
     )
 

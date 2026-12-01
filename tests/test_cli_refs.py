@@ -152,7 +152,7 @@ def test_digest_keeps_the_findings_of_a_tracker_that_answered_when_another_fails
     env.tracker_session = factory
     code, out = run(env, "digest")
     assert (code, out.split("; findings: ")[1]) == (0, "2 (1 PRs abandoned, 1 tracker failed)\n")
-    data = json.loads(env.digest_json_file.read_text())
+    data = json.loads(env.digest_json_file.read_text(encoding="utf-8"))
     assert data["findings"] == [
         {
             "kind": "PRs abandoned",
@@ -222,7 +222,7 @@ def test_set_stores_urls_and_refs_in_their_shortest_form_under_work(env):
         "--no-commit",
     )
     assert (code, out) == (0, "gitops/app: set work, prs\n")
-    assert path.read_text() == (
+    assert path.read_text(encoding="utf-8") == (
         "---\ntitle: Kubelogin client\nstatus: active\ngroup: gitops\n"
         "work: ['gh:o/r#1', 'gh:o/r#2']\nprs: ['gh:o/r#3', 'ado:4']\nupdated: 2026-11-24\n"
         "---\n## Goal\n\nShip it.\n"
@@ -232,13 +232,13 @@ def test_set_stores_urls_and_refs_in_their_shortest_form_under_work(env):
 def test_set_refuses_a_url_of_the_wrong_kind_and_writes_nothing(env):
     _configure(env)
     path = write_item(env.items_dir, "app")
-    before = path.read_text()
+    before = path.read_text(encoding="utf-8")
     assert run(env, "set", "app", "prs+=https://github.com/o/r/issues/2") == (
         2,
         "error: prs takes a number, <tracker>:<id> or a URL: "
         "not a pull request URL: 'https://github.com/o/r/issues/2'\n",
     )
-    assert path.read_text() == before
+    assert path.read_text(encoding="utf-8") == before
 
 
 def test_new_takes_work_items_as_urls(env):
@@ -254,7 +254,9 @@ def test_new_takes_work_items_as_urls(env):
         "--no-commit",
     )
     assert code == 0
-    assert "work: ['gh:o/r#2']\n" in (env.items_dir / "gitops" / "app.md").read_text()
+    assert "work: ['gh:o/r#2']\n" in (env.items_dir / "gitops" / "app.md").read_text(
+        encoding="utf-8"
+    )
 
 
 def test_show_and_index_link_github_refs(env):
@@ -266,7 +268,7 @@ def test_show_and_index_link_github_refs(env):
         "Work o/r#2 <https://github.com/o/r/issues/2> · PRs ado:!5",
     )
     assert run(env, "index")[0] == 0
-    row = (env.worklog_dir / "INDEX.md").read_text().splitlines()[11]
+    row = (env.worklog_dir / "INDEX.md").read_text(encoding="utf-8").splitlines()[11]
     assert "| [o/r#2](https://github.com/o/r/issues/2) | ado:!5 |" in row
 
 
@@ -296,13 +298,13 @@ def test_migrate_work_dry_run_reports_each_item_and_changes_nothing(env):
 
 def test_migrate_work_apply_renames_the_key_in_place_and_commits_each_item(env):
     a, b, c = _ado_items(env)
-    untouched = c.read_text()
+    untouched = c.read_text(encoding="utf-8")
     git = _fake_git(env, _ok(), _ok(), _ok(), _ok())
     code, out = run(env, "migrate", "work", "--apply")
     assert (code, out.splitlines()[-1]) == (0, "renamed ado: to work: in 2 items")
-    assert a.read_text() == item_text(extra="work: [1, 2]\nprs: [3]\n")
-    assert b.read_text() == item_text(status="done", extra="work: [4]\n")
-    assert c.read_text() == untouched
+    assert a.read_text(encoding="utf-8") == item_text(extra="work: [1, 2]\nprs: [3]\n")
+    assert b.read_text(encoding="utf-8") == item_text(status="done", extra="work: [4]\n")
+    assert c.read_text(encoding="utf-8") == untouched
     assert git.calls[1][1] == [
         "commit",
         "-m",
@@ -325,7 +327,10 @@ def test_migrate_work_stops_at_the_first_failed_commit(env):
     _fake_git(env, SimpleNamespace(returncode=128, stdout="", stderr="fatal: nope\n"))
     code, out = run(env, "migrate", "work", "--apply")
     assert (code, out.splitlines()[-2:]) == (1, ["git add failed:", "fatal: nope"])
-    assert ("work:" in a.read_text(), "ado:" in b.read_text()) == (True, True)
+    assert ("work:" in a.read_text(encoding="utf-8"), "ado:" in b.read_text(encoding="utf-8")) == (
+        True,
+        True,
+    )
 
 
 def test_migrate_work_warns_about_broken_items(env):
@@ -354,13 +359,14 @@ def _working_session(env, sid, cwd):
 
 
 def test_forgotten_sessions_count_under_the_configured_roots_not_the_layout_root(env):
-    _configure(env, f'roots = ["{env.home}/work", "{env.home}/play"]\n')
+    work, play = (env.home / "work").as_posix(), (env.home / "play").as_posix()
+    _configure(env, f'roots = ["{work}", "{play}"]\n')
     _working_session(env, "aaaaaaaa1", str(env.home / "work" / "x"))
     _working_session(env, "aaaaaaaa2", str(env.home / "src" / "gitops"))
     code, out = run(env, "check", "--no-trackers")
     assert (code, out) == (
         0,
-        f"session aaaaaaaa1 (untitled) in {env.home}/work/x: 20 tool calls, on no item; "
+        f"session aaaaaaaa1 (untitled) in {env.home / 'work' / 'x'}: 20 tool calls, on no item; "
         "attach it or `worklog oneoff --session aaaaaaaa1`\n1 findings\n",
     )
 
@@ -416,7 +422,9 @@ def test_stop_auto_attaches_the_item_whose_pr_url_gh_pr_create_printed(env):
     _fake_git(env, _ok(), _ok())
     event = _stop_event(env, 20, *_bash("gh pr create --fill", f"{PR_URL}\n"))
     assert "systemMessage" in json.loads(stop_hook(env, event)[1])
-    assert (env.worklog_dir / "sessions.tsv").read_text() == f"{SID}\tgitops/app\t2026-11-24\n"
+    assert (env.worklog_dir / "sessions.tsv").read_text(
+        encoding="utf-8"
+    ) == f"{SID}\tgitops/app\t2026-11-24\n"
 
 
 def test_stop_suggests_the_item_a_session_mentions_by_url(env):

@@ -177,7 +177,7 @@ def test_flag_marks_week_old_active_items_stale_and_waits_due_from_their_check_d
     ],
 )
 def test_waiting_keys_with_the_wrong_type_are_rejected(extra, message):
-    with pytest.raises(ItemError, match=f"^{PATH}: " + message):
+    with pytest.raises(ItemError, match=f"^{re.escape(str(PATH))}: " + message):
         parse_item(item_text(status="waiting", extra=extra), PATH)
 
 
@@ -265,11 +265,11 @@ def test_load_items_returns_bad_files_next_to_the_good_ones(tmp_path):
 def test_load_items_reports_an_unreadable_file(tmp_path):
     unreadable = tmp_path / "gitops" / "dir.md"
     unreadable.mkdir(parents=True)
+    # Linux and macOS raise IsADirectoryError, Windows PermissionError.
+    with pytest.raises(OSError) as error:
+        unreadable.read_text(encoding="utf-8")
     _, broken = load_items(tmp_path)
-    assert broken == [
-        BrokenItem("gitops", "dir", f"{unreadable}: cannot read: [Errno 21] Is a directory: "
-                   f"'{unreadable}'")
-    ]  # fmt: skip
+    assert broken == [BrokenItem("gitops", "dir", f"{unreadable}: cannot read: {error.value}")]
 
 
 def test_broken_warning_is_one_line_naming_the_files():
