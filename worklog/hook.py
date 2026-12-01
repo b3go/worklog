@@ -5,12 +5,12 @@ from __future__ import annotations
 import datetime as dt
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 from .defaults import CLI, NO_TRACKER
 from .errors import WorklogError
-from .frontmatter import Status
+from .frontmatter import OPEN_STATUSES, Status
 from .items import (
-    OPEN_STATUSES,
     WIP_LIMIT,
     Flag,
     Item,
@@ -168,7 +168,7 @@ def _location_lines(layout: Layout, cwd: Path) -> tuple[str, list[str]]:
 
 
 def build_context(
-    event: dict,
+    event: dict[str, Any],
     layout: Layout,
     items: list[Item],
     rc: str,
@@ -211,7 +211,7 @@ def build_context(
 TITLE_SOURCES = ("startup", "resume", "fork")
 
 
-def session_title(event: dict, items: list[Item]) -> str:
+def session_title(event: dict[str, Any], items: list[Item]) -> str:
     """``group/slug`` of the one item this session is attached to, else ``""``.
 
     Never replaces a title the session already has (``/rename`` wins).
@@ -225,7 +225,7 @@ def session_title(event: dict, items: list[Item]) -> str:
     return attached[0].ref
 
 
-def hook_output(context: str, title: str = "") -> dict:
+def hook_output(context: str, title: str = "") -> dict[str, Any]:
     """The JSON a SessionStart hook prints to add ``context`` (and a title)."""
     specific = {"hookEventName": "SessionStart", "additionalContext": context}
     if title:
@@ -233,7 +233,9 @@ def hook_output(context: str, title: str = "") -> dict:
     return {"hookSpecificOutput": specific}
 
 
-def stop_applies(event: dict, layout: Layout, items: list[Item], oneoffs: set[str]) -> bool:
+def stop_applies(
+    event: dict[str, Any], layout: Layout, items: list[Item], oneoffs: set[str]
+) -> bool:
     """The Stop hook looks at this session: under a root, not already
     holding the turn, attached to no item and not a declared one-off."""
     sid = event.get("session_id")
@@ -246,7 +248,7 @@ def stop_applies(event: dict, layout: Layout, items: list[Item], oneoffs: set[st
 
 
 def drift_candidates(
-    event: dict, layout: Layout, items: list[Item], markers: Callable[[str], bool]
+    event: dict[str, Any], layout: Layout, items: list[Item], markers: Callable[[str], bool]
 ) -> list[Item]:
     """Open items with ``repos:`` the session is attached to and has not been
     held for yet (``markers(ref)``), when the Stop hook may hold this turn:
@@ -290,11 +292,11 @@ def stop_action(
     return None, reason
 
 
-def stop_output(reason: str) -> dict:
+def stop_output(reason: str) -> dict[str, Any]:
     """The JSON a Stop hook prints to keep the turn going with ``reason``."""
     return {"decision": "block", "reason": reason}
 
 
-def stop_notice(message: str) -> dict:
+def stop_notice(message: str) -> dict[str, Any]:
     """The JSON a Stop hook prints to show ``message`` and let the turn end."""
     return {"systemMessage": message}

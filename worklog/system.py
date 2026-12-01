@@ -11,6 +11,7 @@ import tempfile
 import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
+from typing import Any
 
 from .defaults import DEFAULT_BRANCHES, DONE_DIR
 from .drift import BranchFacts, snapshot_boundary, split_entry
@@ -18,7 +19,7 @@ from .errors import GitError, WorklogError
 from .paths import remap_path, rewrite_history_lines
 from .relocate import MEMORY_INDEX, LiveSession, merge_index, parse_worktree_list
 
-GitRunner = Callable[[Path, Sequence[str]], subprocess.CompletedProcess]
+GitRunner = Callable[[Path, Sequence[str]], subprocess.CompletedProcess[str]]
 GIT_TIMEOUT_SECONDS = 60
 LOCK_ATTEMPTS = 5
 LOCK_BACKOFF_SECONDS = 0.1
@@ -28,9 +29,9 @@ def make_git(git_binary: str, timeout: float = GIT_TIMEOUT_SECONDS) -> GitRunner
     """A runner for ``git -C <cwd> <args>`` that never raises on exit codes
     (it raises ``GitError`` after ``timeout`` seconds)."""
 
-    def run(cwd: Path, args: Sequence[str]) -> subprocess.CompletedProcess:
+    def run(cwd: Path, args: Sequence[str]) -> subprocess.CompletedProcess[str]:
         try:
-            return subprocess.run(
+            return subprocess.run(  # noqa: S603 - list args, git_binary comes from the config
                 [git_binary, "-C", str(cwd), *args],
                 capture_output=True,
                 text=True,
@@ -45,7 +46,7 @@ def make_git(git_binary: str, timeout: float = GIT_TIMEOUT_SECONDS) -> GitRunner
 
 def git_checked(
     git: GitRunner, cwd: Path, args: Sequence[str], name: str | None = None
-) -> subprocess.CompletedProcess:
+) -> subprocess.CompletedProcess[str]:
     """Run git and return the result; a failed exit is a ``GitError`` naming
     ``name`` (default: the subcommand), ``cwd`` and git's complaint."""
     result = git(cwd, args)
@@ -54,14 +55,14 @@ def git_checked(
     return result
 
 
-def _index_lock_held(result: subprocess.CompletedProcess) -> bool:
+def _index_lock_held(result: subprocess.CompletedProcess[str]) -> bool:
     """Git failed because another process holds ``.git/index.lock``."""
     return "index.lock" in result.stderr and "File exists" in result.stderr
 
 
 def run_git_retrying(
     git: GitRunner, sleep: Callable[[float], None], cwd: Path, args: Sequence[str]
-) -> subprocess.CompletedProcess:
+) -> subprocess.CompletedProcess[str]:
     """Run git; retry only while another process holds the index lock.
 
     Up to ``LOCK_ATTEMPTS`` attempts, doubling the pause between them.
@@ -289,8 +290,8 @@ def move_item(src: Path, dst: Path) -> None:
         raise FileExistsError(dst)
     dst.parent.mkdir(parents=True, exist_ok=True)
     if src_dir.is_dir():
-        os.rename(src_dir, dst_dir)
-    os.rename(src, dst)
+        src_dir.rename(dst_dir)
+    src.rename(dst)
 
 
 class DiskOps:
@@ -305,7 +306,7 @@ class DiskOps:
         if dst.exists():
             raise FileExistsError(dst)
         dst.parent.mkdir(parents=True, exist_ok=True)
-        os.rename(src, dst)
+        src.rename(dst)
 
     def repair_worktrees(self, main: Path, worktrees: tuple[Path, ...]) -> None:
         git_checked(
@@ -328,7 +329,7 @@ class DiskOps:
                     raise FileExistsError(f"memory conflict: {target}")
                 entry.unlink()
                 continue
-            os.rename(entry, target)
+            entry.rename(target)
         source_index = src / MEMORY_INDEX
         if source_index.exists():
             target_index = dst / MEMORY_INDEX
@@ -348,7 +349,7 @@ class DiskOps:
             target = dst / entry.name
             if target.exists():
                 raise FileExistsError(target)
-            os.rename(entry, target)
+            entry.rename(target)
         src.rmdir()
 
     def move_session(self, session_id: str, src_dir: Path, dst_dir: Path) -> None:
@@ -359,7 +360,7 @@ class DiskOps:
                 continue
             if (dst_dir / name).exists():
                 raise FileExistsError(dst_dir / name)
-            os.rename(src, dst_dir / name)
+            src.rename(dst_dir / name)
 
     def rewrite_history(self, file: Path, moves: dict[str, str], exact: dict[str, str]) -> int:
         if not file.exists():
@@ -387,7 +388,7 @@ def symlink_updates(directory: Path, moves: dict[str, str]) -> list[tuple[Path, 
     for link in sorted(directory.iterdir()):
         if not link.is_symlink():
             continue
-        target = os.readlink(link)
+        target = os.readlink(link)  # noqa: PTH115 - Path.readlink() drops a trailing "/"
         trailing = "/" if target.endswith("/") else ""
         new = remap_path(target.rstrip("/"), moves) + trailing
         if new != target:
@@ -395,7 +396,7 @@ def symlink_updates(directory: Path, moves: dict[str, str]) -> list[tuple[Path, 
     return updates
 
 
-def _session_records(sessions_dir: Path) -> list[dict]:
+def _session_records(sessions_dir: Path) -> list[dict[str, Any]]:
     """The JSON objects in ``~/.claude/sessions/*.json``; anything else is skipped."""
     records = []
     for path in sorted(sessions_dir.glob("*.json")):
@@ -433,7 +434,7 @@ def process_cwds(proc: Path, own_pids: set[int]) -> list[LiveSession]:
         if not entry.name.isdigit() or int(entry.name) in own_pids:
             continue
         try:
-            cwd = Path(os.readlink(entry / "cwd"))
+            cwd = (entry / "cwd").readlink()
             comm = (entry / "comm").read_text(encoding="utf-8").strip()
         except OSError:
             continue
@@ -486,7 +487,7 @@ def build_backup_archive(git: GitRunner, repo: Path, state_dir: Path, target: Pa
             if state_dir.is_dir():
                 archive.add(state_dir, arcname=STATE_ARCNAME)
         part.chmod(PRIVATE_FILE)
-        os.replace(part, target)
+        part.replace(target)
 
 
 def file_names(directory: Path) -> list[str]:
@@ -518,7 +519,7 @@ def command_stdout(argv: Sequence[str], timeout: float = COMMAND_TIMEOUT_SECONDS
     """What ``argv`` (no shell) prints on stdout; a failure or a timeout is a
     ``WorklogError`` that names the command, never its output."""
     try:
-        result = subprocess.run(
+        result = subprocess.run(  # noqa: S603 - list args, no shell; argv is a configured command
             list(argv), capture_output=True, text=True, timeout=timeout, check=False
         )
     except subprocess.TimeoutExpired as exc:

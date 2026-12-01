@@ -14,7 +14,8 @@ from dataclasses import asdict, dataclass, field, fields, replace
 from pathlib import Path
 
 from .defaults import DEFAULT_BRANCHES, NO_TRACKER
-from .items import OPEN_STATUSES, Item
+from .frontmatter import OPEN_STATUSES
+from .items import Item
 from .refs import normalize, sort_values
 from .transcripts import SessionSummary
 
@@ -51,7 +52,7 @@ class LedgerRecord:
 _EMPTY = LedgerRecord(session_id="")
 
 
-def _union(old: list, new: Iterable) -> list:
+def _union[T](old: list[T], new: Iterable[T]) -> list[T]:
     """``old`` followed by the members of ``new`` it lacks, in order."""
     result = list(old)
     result += [value for value in new if value not in result]
@@ -199,7 +200,13 @@ def item_values(item: Item, default: str) -> tuple[set[int | str], set[int | str
     return work, {normalize(v, default) for v in item.front.prs}
 
 
-def _shares(item: Item, work: list, prs: list, checkouts: list[list[str]], default: str) -> bool:
+def _shares(
+    item: Item,
+    work: list[int | str],
+    prs: list[int | str],
+    checkouts: list[list[str]],
+    default: str,
+) -> bool:
     item_work, item_prs = item_values(item, default)
     return bool(
         item_work & set(work)

@@ -13,6 +13,7 @@ import tomllib
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlsplit
 
 from .defaults import STANDARD_FINISHED_STATES
@@ -198,7 +199,7 @@ def _check_keys(
             raise ConfigError(f"{_key(where, key)}: missing")
 
 
-def _table(value: object, where: str) -> dict:
+def _table(value: object, where: str) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise ConfigError(f"{where}: must be a table")
     return value
@@ -259,7 +260,7 @@ def _auth(value: object, where: str, home: Path) -> Auth:
     return CommandAuth(_strings(table["argv"], _key(where, "argv")))
 
 
-def _github(name: str, table: dict, where: str, home: Path) -> Tracker:
+def _github(name: str, table: dict[str, Any], where: str, home: Path) -> Tracker:
     host = GITHUB_HOST
     if "host" in table:
         host = _matching(table["host"], f"{where}.host", _HOST, "a host name").lower()
@@ -324,7 +325,7 @@ def _regexes(value: object, where: str) -> tuple[re.Pattern[str], ...]:
 def _detect(value: object) -> Detect:
     table = _table(value, "detect")
     _check_keys(table, "detect", DETECT_KEYS, ())
-    found: dict[str, object] = {}
+    found: dict[str, Any] = {}
     for key in ("created_pr", "created_work_item"):
         if key in table:
             found[key] = _regexes(table[key], f"detect.{key}")
@@ -406,8 +407,9 @@ def _pattern_lines(key: str, patterns: tuple[re.Pattern[str], ...], command: str
     return lines
 
 
-def _auth_value(auth: Auth) -> str:
+def _auth_value(auth: PythonAuth | EnvAuth | KeyringAuth | CommandAuth) -> str:
     """The auth table inline; it names where the secret is, never the secret."""
+    fields: dict[str, object]
     match auth:
         case PythonAuth(path, factory):
             fields = {"method": "python", "path": path, "factory": factory}
@@ -446,8 +448,8 @@ def render_config(config: Config, data_dir: Path, data_source: str) -> str:
     else:
         lines.append(f"roots = {_value(config.roots)}  # {origin('roots')}")
     if config.default_tracker:
-        tracker = _value(config.default_tracker)
-        lines.append(f"default_tracker = {tracker}  # {origin('default_tracker')}")
+        default = _value(config.default_tracker)
+        lines.append(f"default_tracker = {default}  # {origin('default_tracker')}")
     else:
         lines.append("# default_tracker: none, no tracker lookups")
     lines.append(f"wip_limit = {config.wip_limit}  # {origin('wip_limit')}")

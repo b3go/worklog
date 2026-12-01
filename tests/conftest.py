@@ -117,6 +117,11 @@ def tree(root: Path) -> dict[str, str | None]:
     return result
 
 
+def names(directory: Path) -> list[str]:
+    """The sorted names directly inside ``directory``."""
+    return sorted(entry.name for entry in directory.iterdir())
+
+
 # An on-prem Azure DevOps profile (the old built-in defaults, scrubbed): one
 # tracker "ado" whose login is a python factory, and turn holds on.
 ADO_URL = "https://ado.example.com/DefaultCollection"

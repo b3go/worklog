@@ -33,6 +33,7 @@ from conftest import (
     jsonl,
     link,
     link_line,
+    names,
     run,
     set_home,
     stop_event,
@@ -580,7 +581,8 @@ def test_relocate_archive_moves_the_archive_list_too(env):
     code, out = run(env, "relocate", "--archive", "--apply")
     move = f"move      {root / 'old' / 'a'} -> {root / '_archive' / 'a'}"
     assert (code, out.splitlines().count(move)) == (0, 2)  # planned, then done
-    assert (root / "_archive" / "a").is_dir() and not (root / "old" / "a").exists()
+    assert (root / "_archive" / "a").is_dir()
+    assert not (root / "old" / "a").exists()
 
 
 def test_relocate_dry_run_lists_each_link_it_would_repoint(env, monkeypatch):
@@ -2062,7 +2064,8 @@ def test_commit_with_nothing_changed_exits_1_with_gits_reason(git_worklog):
     assert code == 1
     assert out.startswith("git commit failed:\n")
     assert "nothing to commit" in out
-    assert out.endswith("clean\n") and not out.endswith("\n\n")
+    assert out.endswith("clean\n")
+    assert not out.endswith("\n\n")
     assert git_out(env, "log", "--format=%s") == "chore(gitops/kube): first\n"
 
 
@@ -2229,7 +2232,7 @@ def test_stop_stays_silent_when_only_broken_items_stand_in_its_way(env):
 def test_stop_reads_a_transcript_with_invalid_utf8_and_still_reminds(env):
     write_layout(env)
     event = stop_event(env)
-    with open(event["transcript_path"], "ab") as transcript:
+    with Path(event["transcript_path"]).open("ab") as transcript:
         transcript.write(b"\xff\xfe broken line\n")
     assert json.loads(stop_hook(env, event)[1])["decision"] == "block"
     assert _ledger(env)[0]["offset"] == _size(event)
@@ -2259,7 +2262,7 @@ def test_stop_reads_only_what_the_transcript_gained_since_the_last_turn(env):
     stop_hook(env, event)
     first = _size(event)
     later = tool_record(3, timestamp="2026-11-24T11:00:00Z", cwd="/r/app", gitBranch="feat/x")
-    with open(event["transcript_path"], "a", encoding="utf-8", newline="") as transcript:
+    with Path(event["transcript_path"]).open("a", encoding="utf-8", newline="") as transcript:
         transcript.write(json.dumps(later) + "\n" + '{"type": "assistant", "timest')
     stop_hook(env, event)
     assert _ledger(env) == [
@@ -3153,7 +3156,7 @@ def test_backup_writes_an_archive_and_keeps_the_newest_n(git_worklog, dest):
     code, out = run(env, "backup", "--dest", str(dest), "--keep", "3")
     size = (dest / BACKUP_NAME).stat().st_size
     assert (code, out) == (0, f"wrote {dest / BACKUP_NAME} ({size} bytes); removed 1 older\n")
-    assert sorted(os.listdir(dest)) == ["notes.txt", _old(2), _old(3), BACKUP_NAME]
+    assert names(dest) == ["notes.txt", _old(2), _old(3), BACKUP_NAME]
     with tarfile.open(dest / BACKUP_NAME) as archive:
         assert archive.getnames() == ["worklog.bundle", "state", "state/ledger.jsonl"]
 
@@ -3169,7 +3172,7 @@ def test_backup_takes_the_destination_from_the_environment_and_keeps_seven(git_w
     code, out = run(env, "backup")
     assert code == 0
     assert out.endswith("removed 2 older\n")
-    assert sorted(os.listdir(dest)) == [*(_old(d) for d in range(3, 9)), BACKUP_NAME]
+    assert names(dest) == [*(_old(d) for d in range(3, 9)), BACKUP_NAME]
 
 
 def test_backup_dest_option_beats_the_environment(env, dest, tmp_path):
@@ -3230,7 +3233,7 @@ def test_backup_prunes_nothing_when_the_bundle_does_not_verify(env, dest):
         2,
         f"error: git bundle verify failed in {env.worklog_dir}: bad bundle\n",
     )
-    assert os.listdir(dest) == [_old(1)]
+    assert names(dest) == [_old(1)]
 
 
 def test_env_defaults_to_the_real_sleep_and_now(env):

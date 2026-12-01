@@ -11,6 +11,7 @@ from __future__ import annotations
 import datetime as dt
 import re
 from dataclasses import dataclass
+from typing import Any
 
 from .defaults import CLI
 from .frontmatter import (
@@ -21,6 +22,7 @@ from .frontmatter import (
     Frontmatter,
     ItemError,
     Owner,
+    RefValue,
     Status,
     parse_frontmatter,
 )
@@ -84,7 +86,7 @@ def _scalar(key: str, raw: str) -> object:
     return value
 
 
-def _element(key: str, raw: str, catalog: Catalog) -> object:
+def _element(key: str, raw: str, catalog: Catalog) -> RefValue:
     if key in REF_KINDS:
         try:
             return stored(parse_input(raw, REF_KINDS[key], catalog), catalog.default)
@@ -97,8 +99,8 @@ def _element(key: str, raw: str, catalog: Catalog) -> object:
     return raw
 
 
-def _elements(key: str, raw: str, catalog: Catalog) -> list:
-    values: list = []
+def _elements(key: str, raw: str, catalog: Catalog) -> list[RefValue]:
+    values: list[RefValue] = []
     for part in raw.split(","):
         value = _element(key, part.strip(), catalog)
         if value not in values:
@@ -106,7 +108,7 @@ def _elements(key: str, raw: str, catalog: Catalog) -> list:
     return values
 
 
-def _current(meta: dict, key: str, catalog: Catalog) -> list:
+def _current(meta: dict[str, Any], key: str, catalog: Catalog) -> list[RefValue]:
     """The list under ``key``, refs in their shortest form."""
     current = list(meta.get(key, []))
     if key not in REF_KINDS:
@@ -114,7 +116,7 @@ def _current(meta: dict, key: str, catalog: Catalog) -> list:
     return list(dict.fromkeys(normalize(v, catalog.default) for v in current))
 
 
-def _apply_list(meta: dict, assignment: Assignment, catalog: Catalog) -> None:
+def _apply_list(meta: dict[str, Any], assignment: Assignment, catalog: Catalog) -> None:
     key = assignment.key
     current = _current(meta, key, catalog)
     values = _elements(key, assignment.value, catalog) if assignment.value.strip() else []
@@ -133,7 +135,7 @@ def _apply_list(meta: dict, assignment: Assignment, catalog: Catalog) -> None:
         meta.pop(key, None)
 
 
-def _apply(meta: dict, assignment: Assignment, catalog: Catalog) -> None:
+def _apply(meta: dict[str, Any], assignment: Assignment, catalog: Catalog) -> None:
     if assignment.key in LIST_KEYS:
         _apply_list(meta, assignment, catalog)
     elif assignment.value.strip():
@@ -144,14 +146,14 @@ def _apply(meta: dict, assignment: Assignment, catalog: Catalog) -> None:
         meta.pop(assignment.key, None)
 
 
-def _ordered(meta: dict) -> dict:
+def _ordered(meta: dict[str, Any]) -> dict[str, Any]:
     known = {k: meta[k] for k in KEY_ORDER if k in meta}
     return {**known, **{k: v for k, v in meta.items() if k not in known}}
 
 
 def apply_assignments(
-    meta: dict, assignments: list[Assignment], catalog: Catalog = NO_CATALOG
-) -> dict:
+    meta: dict[str, Any], assignments: list[Assignment], catalog: Catalog = NO_CATALOG
+) -> dict[str, Any]:
     """``meta`` with ``assignments`` applied in order; ``meta`` is not changed.
 
     ``key=`` with nothing after it removes the key (a list key too). Work
@@ -179,7 +181,7 @@ def check_blockers(front: Frontmatter, ref: str, known: set[str]) -> None:
             raise ItemError(f"blocked_by: no item named {blocker!r}")
 
 
-def finish(meta: dict, today: dt.date, where: str) -> Frontmatter:
+def finish(meta: dict[str, Any], today: dt.date, where: str) -> Frontmatter:
     """``meta`` updated today, in the usual key order, validated: a waiting
     item needs ``waiting_on`` and ``next_check``, a parked one ``revisit``."""
     front = parse_frontmatter(_ordered({**meta, "updated": today}), where)

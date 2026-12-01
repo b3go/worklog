@@ -34,6 +34,8 @@ jobs:
       - run: uv sync --locked
       - run: uv run ruff check .
       - run: uv run ruff format --check .
+      # mypy --strict on the package, configured in pyproject.toml.
+      - run: uv run mypy
 
   test:
     name: test (${{ matrix.os }}, ${{ matrix.python }})

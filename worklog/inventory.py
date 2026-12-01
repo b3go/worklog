@@ -41,7 +41,7 @@ def _cell(text: str) -> str:
     return text.replace("|", "\\|").replace("\n", " ")
 
 
-def _ids(values: list[int]) -> str:
+def _ids(values: list[int | str]) -> str:
     return ", ".join(str(v) for v in values)
 
 

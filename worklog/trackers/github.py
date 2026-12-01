@@ -4,6 +4,7 @@ the REST API, one request each."""
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any
 
 from ..refs import Ref
 from .base import (
@@ -28,7 +29,7 @@ def api_url(host: str) -> str:
     return PUBLIC_API if host == PUBLIC_HOST else f"https://{host}/api/v3"
 
 
-def _issue_state(payload: dict) -> tuple[WorkState, str]:
+def _issue_state(payload: dict[str, Any]) -> tuple[WorkState, str]:
     raw = str(payload.get("state", ""))
     if raw != "closed":
         return WorkState.OPEN, raw
@@ -37,7 +38,7 @@ def _issue_state(payload: dict) -> tuple[WorkState, str]:
     return state, f"{raw} ({reason})"
 
 
-def _pull_state(payload: dict) -> PrState:
+def _pull_state(payload: dict[str, Any]) -> PrState:
     if payload.get("state") == "closed":
         return PrState.MERGED if payload.get("merged_at") else PrState.ABANDONED
     return PrState.DRAFT if payload.get("draft") is True else PrState.OPEN
@@ -51,7 +52,7 @@ class GitHub:
     host: str = PUBLIC_HOST
     batches_work_items: bool = False
 
-    def _get(self, session: HttpSession, ref: Ref, path: str) -> dict | None:
+    def _get(self, session: HttpSession, ref: Ref, path: str) -> dict[str, Any] | None:
         response = session.get(
             f"{api_url(self.host)}/repos/{ref.repo}/{path}/{ref.number}",
             params={},

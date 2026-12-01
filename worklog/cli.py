@@ -68,7 +68,7 @@ HOOKS: dict[str, HookCommand] = {"session-start": cmd_session_start, "stop": cmd
 NO_DATA_OPTIONS = ("-h", "--help", "--version")
 
 
-def _add_item_commands(sub: argparse._SubParsersAction) -> None:
+def _add_item_commands(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     """``new``, ``set``, ``show`` and ``ready``."""
     new = sub.add_parser("new", help="create an item from the template and commit it")
     new.add_argument("item", help="group/slug")
@@ -97,7 +97,9 @@ def _add_item_commands(sub: argparse._SubParsersAction) -> None:
     sub.add_parser("ready", help="active items and waits on you with no open blocker")
 
 
-def build_parser(layout_commands: bool = False) -> tuple[argparse.ArgumentParser, dict]:
+def build_parser(
+    layout_commands: bool = False,
+) -> tuple[argparse.ArgumentParser, dict[str, Command]]:
     """The parser and the handler of each command; the layout add-on's
     commands only with ``layout_commands``."""
     parser = argparse.ArgumentParser(prog="worklog")
@@ -204,7 +206,7 @@ def run() -> int:
         data,
         claude_config_dir(os.environ, home),
         home,
-        dt.date.today(),
+        dt.date.today(),  # noqa: DTZ011 - an item date is the local calendar day
         config=config,
         config_problem=problem,
     )

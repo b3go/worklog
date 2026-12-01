@@ -8,7 +8,8 @@ from dataclasses import dataclass, field
 
 from .defaults import CLI
 from .digest import Finding
-from .items import OPEN_STATUSES, Item, waits_on_me
+from .frontmatter import OPEN_STATUSES, RefValue
+from .items import Item, waits_on_me
 from .refs import PR, WORK, Catalog, Ref, label, parse_value, ref_problem
 from .trackers.base import HttpSession, PrState, PullRequest, TrackerApi, WorkItem, WorkState
 
@@ -18,7 +19,7 @@ PR_KINDS = {PrState.MERGED: "PRs merged", PrState.ABANDONED: "PRs abandoned", No
 KEYS = {WORK: "work", PR: "prs"}
 
 
-def _values(item: Item, kind: str) -> list:
+def _values(item: Item, kind: str) -> list[RefValue]:
     return list(item.front.work if kind == WORK else item.front.prs)
 
 

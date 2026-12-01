@@ -9,6 +9,7 @@ import re
 from collections import Counter
 from collections.abc import Iterable
 from dataclasses import asdict, dataclass
+from typing import Any
 
 from .defaults import CLI, NO_TRACKER
 from .items import Item, flag, waits_on_me
@@ -102,9 +103,11 @@ def render_digest(now: dt.datetime, findings: list[Finding], names: list[str]) -
     return "\n".join(lines) + "\n"
 
 
-def _header(line: str, digest: dict) -> None:
+def _header(line: str, digest: dict[str, Any]) -> None:
     if line.startswith(GENERATED):
-        digest["generated"] = dt.datetime.strptime(line.removeprefix(GENERATED), TIME_FORMAT)
+        digest["generated"] = dt.datetime.strptime(  # noqa: DTZ007 - local time, like now
+            line.removeprefix(GENERATED), TIME_FORMAT
+        )
     match = _COUNT.fullmatch(line.removeprefix(FINDINGS)) if line.startswith(FINDINGS) else None
     if match:
         digest["total"] = int(match[1])
@@ -113,7 +116,7 @@ def _header(line: str, digest: dict) -> None:
 
 def parse_digest(text: str) -> Digest | None:
     """The digest in ``text``, or ``None`` when it lacks its header lines."""
-    header: dict = {}
+    header: dict[str, Any] = {}
     sections: dict[str, list[str]] = {}
     current = None
     for line in text.splitlines():
@@ -204,7 +207,7 @@ def parse_digest_json(text: str) -> tuple[dt.datetime, list[Finding]] | None:
     """``(generated, findings)`` from ``digest.json``; ``None`` when unreadable."""
     try:
         data = json.loads(text)
-        generated = dt.datetime.strptime(data["generated"], TIME_FORMAT)
+        generated = dt.datetime.strptime(data["generated"], TIME_FORMAT)  # noqa: DTZ007 - local time
         return generated, [Finding(**entry) for entry in data["findings"]]
     except (ValueError, KeyError, TypeError):
         return None

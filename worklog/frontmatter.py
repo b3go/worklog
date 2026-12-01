@@ -11,6 +11,7 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
+from typing import Any
 
 import yaml
 
@@ -108,14 +109,14 @@ class _PlainDumper(yaml.SafeDumper):
         return True
 
 
-def _represent_list(dumper: yaml.SafeDumper, data: list) -> yaml.Node:
+def _represent_list(dumper: yaml.SafeDumper, data: list[Any]) -> yaml.Node:
     return dumper.represent_sequence("tag:yaml.org,2002:seq", data, flow_style=True)
 
 
 _PlainDumper.add_representer(list, _represent_list)
 
 
-def split_frontmatter(text: str, where: str) -> tuple[dict, str]:
+def split_frontmatter(text: str, where: str) -> tuple[dict[str, Any], str]:
     """Split ``text`` into its frontmatter mapping and the body after it."""
     if not text.startswith(FENCE):
         raise ItemError(f"{where}: must start with a '---' line")
@@ -157,21 +158,21 @@ def _text(value: object, where: str, key: str) -> str:
     return value
 
 
-def _ref_list(meta: Mapping, key: str, where: str) -> tuple[RefValue, ...]:
+def _ref_list(meta: Mapping[str, Any], key: str, where: str) -> tuple[RefValue, ...]:
     values = meta.get(key, [])
     if not isinstance(values, list) or not all(is_ref_value(v) for v in values):
         raise ItemError(f"{where}: {key} must be a list of numbers or <tracker>:<id> refs")
     return tuple(values)
 
 
-def _repos(meta: Mapping, where: str) -> tuple[str, ...]:
+def _repos(meta: Mapping[str, Any], where: str) -> tuple[str, ...]:
     repos = meta.get("repos", [])
     if not isinstance(repos, list) or not all(isinstance(r, str) for r in repos):
         raise ItemError(f"{where}: repos must be a list of strings")
     return tuple(repos)
 
 
-def _blocked_by(meta: Mapping, where: str) -> tuple[str, ...]:
+def _blocked_by(meta: Mapping[str, Any], where: str) -> tuple[str, ...]:
     blocked_by = meta.get("blocked_by", [])
     if not isinstance(blocked_by, list) or not all(
         isinstance(r, str) and ITEM_REF.fullmatch(r) for r in blocked_by
@@ -180,7 +181,7 @@ def _blocked_by(meta: Mapping, where: str) -> tuple[str, ...]:
     return tuple(blocked_by)
 
 
-def _owner(meta: Mapping, where: str) -> Owner | None:
+def _owner(meta: Mapping[str, Any], where: str) -> Owner | None:
     if "owner" not in meta:
         return None
     if meta["owner"] not in tuple(Owner):
@@ -188,11 +189,11 @@ def _owner(meta: Mapping, where: str) -> Owner | None:
     return Owner(meta["owner"])
 
 
-def _optional_date(meta: Mapping, key: str, where: str) -> dt.date | None:
+def _optional_date(meta: Mapping[str, Any], key: str, where: str) -> dt.date | None:
     return _date(meta[key], where, key) if key in meta else None
 
 
-def _check_keys(meta: Mapping, where: str) -> None:
+def _check_keys(meta: Mapping[str, Any], where: str) -> None:
     for key, advice in REMOVED_KEYS.items():
         if key in meta:
             raise ItemError(f"{where}: key '{key}' is no longer supported: {advice}")
@@ -206,7 +207,7 @@ def _check_keys(meta: Mapping, where: str) -> None:
         raise ItemError(f"{where}: status must be one of {[s.value for s in Status]}")
 
 
-def parse_frontmatter(meta: Mapping, where: str) -> Frontmatter:
+def parse_frontmatter(meta: Mapping[str, Any], where: str) -> Frontmatter:
     """The typed frontmatter of ``meta``; ``ItemError`` unless it follows the
     item schema. The waiting keys are type-checked when present; a missing
     one is a ``check`` finding, not an error, so sessions on older

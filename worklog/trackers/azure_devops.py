@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass
+from typing import Any
 
 from ..refs import Ref
 from .base import (
@@ -45,7 +46,7 @@ class AzureDevOps:
     finished_states: frozenset[str]
     batches_work_items: bool = True
 
-    def _work_item(self, value: dict) -> WorkItem:
+    def _work_item(self, value: dict[str, Any]) -> WorkItem:
         fields = value.get("fields", {})
         raw = str(fields.get("System.State", ""))
         if raw == REMOVED_STATE:
@@ -75,7 +76,7 @@ class AzureDevOps:
             found.update({i.ref: i for i in items})
         return found
 
-    def _pull_request(self, ref: Ref, payload: dict) -> PullRequest:
+    def _pull_request(self, ref: Ref, payload: dict[str, Any]) -> PullRequest:
         status = payload.get("status")
         if status == "active":
             state = PrState.DRAFT if payload.get("isDraft") is True else PrState.OPEN

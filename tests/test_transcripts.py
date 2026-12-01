@@ -300,6 +300,16 @@ def test_summarize_survives_a_result_without_content():
     assert _created(_bash("t1", PR_SCRIPT), result) == ([], [])
 
 
+def test_summarize_ignores_a_result_whose_call_id_is_not_text():
+    out = "created: PR #19062 a -> b"
+    assert _created(_bash("t1", PR_SCRIPT), _result(["t1"], out)) == ([], [])
+
+
+def test_summarize_ignores_a_record_whose_type_is_not_text():
+    summary = summarize("s", "p", jsonl(_user("hi"), {"type": ["user"], "timestamp": "x"}))
+    assert (summary.first_prompt, summary.user_turns) == ("hi", 1)
+
+
 def test_summarize_collects_every_creation_of_the_session_and_every_text_part_of_a_result():
     parts = [
         {"type": "text", "text": "created: PR #19062 a -> b"},

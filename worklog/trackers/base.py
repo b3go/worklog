@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Protocol
+from typing import Any, Protocol
 
 from ..errors import WorklogError
 from ..refs import Ref
@@ -38,7 +38,7 @@ class Response(Protocol):
 
 
 class HttpSession(Protocol):
-    def get(self, url: str, params: dict, timeout: int) -> Response: ...
+    def get(self, url: str, params: dict[str, Any], timeout: int) -> Response: ...
 
 
 @dataclass(frozen=True)
@@ -63,9 +63,12 @@ class PullRequest:
 class TrackerApi(Protocol):
     """Read-only lookups; refs the tracker does not know are left out."""
 
-    name: str
+    @property
+    def name(self) -> str: ...
+
     # Work items come in batches (no per-run limit needed) or one request each.
-    batches_work_items: bool
+    @property
+    def batches_work_items(self) -> bool: ...
 
     def work_items(self, session: HttpSession, refs: list[Ref]) -> dict[Ref, WorkItem]: ...
 
@@ -76,7 +79,7 @@ class TrackerApi(Protocol):
         ...
 
 
-def json_object(response: Response, what: str) -> dict:
+def json_object(response: Response, what: str) -> dict[str, Any]:
     """The JSON object of a 200 ``response``; fails closed on anything else."""
     if response.status_code != 200:
         raise TrackerError(f"{what} lookup failed with HTTP {response.status_code}")
