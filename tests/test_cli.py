@@ -2437,6 +2437,27 @@ def test_stop_compacts_a_ledger_full_of_superseded_lines(env):
     ]
 
 
+def test_stop_compaction_keeps_a_line_another_session_appended_while_it_read_its_transcript(
+    env, monkeypatch
+):
+    write_layout(env)
+    ledger = env.worklog_dir / ".state" / "ledger.jsonl"
+    ledger.parent.mkdir(parents=True)
+    ledger.write_text((json.dumps({"session_id": "other", "tool_uses": 1}) + "\n") * 54)
+    real_read_from = cli.read_from
+
+    def read_while_another_session_appends(path, offset):
+        with ledger.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps({"session_id": "late", "tool_uses": 7}) + "\n")
+        return real_read_from(path, offset)
+
+    monkeypatch.setattr(cli, "read_from", read_while_another_session_appends)
+    event = _stop_event(env, 2)
+    stop_hook(env, event)
+    records = {r["session_id"]: r["tool_uses"] for r in _ledger(env)}
+    assert (len(_ledger(env)), records) == (3, {"other": 1, "late": 7, SID: 2})
+
+
 def test_stop_appends_while_the_ledger_has_few_superseded_lines(env):
     write_layout(env)
     ledger = env.worklog_dir / ".state" / "ledger.jsonl"

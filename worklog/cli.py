@@ -699,10 +699,23 @@ def _update_ledger(env: Env, sid: str, event: dict) -> LedgerRecord:
         return updated
     records[sid] = updated
     if needs_compaction(len(lines) + 1, len(records)):
-        env.write_file(path, render_ledger(records))
+        _compact_ledger(env, path, updated)
     else:
         append_text(path, ledger_line(updated))
     return updated
+
+
+def _compact_ledger(env: Env, path: Path, updated: LedgerRecord) -> None:
+    """Rewrite the ledger with one line per session.
+
+    Other sessions append to the file while this one reads its transcript, so
+    the file is read again right before the atomic swap and ``updated`` goes
+    on top of what it holds then; a line appended during the swap itself can
+    still be lost, which costs that session one full transcript read.
+    """
+    records = parse_ledger(read_lines(path))
+    records[updated.session_id] = updated
+    env.write_file(path, render_ledger(records))
 
 
 def _auto_attach(env: Env, item: Item, sid: str) -> str:
