@@ -18,7 +18,8 @@ from test_cli import (
     write_layout,
 )
 
-from worklog import cli
+from worklog import env as env_module
+from worklog import hook_cmds
 from worklog.errors import GitError
 
 __all__ = ["env"]  # fixture used by name
@@ -295,24 +296,26 @@ def test_session_start_lists_each_drifted_attached_item_on_its_own_line(env):
 
 def test_the_hooks_add_nothing_for_an_attached_item_that_has_no_repos(env):
     _setup(env, DriftGit(), extra="")
-    items, _ = cli._load(env)
-    assert cli._stale_snapshot_lines(env, items, SID) == ""
+    items, _ = env.load()
+    assert hook_cmds.stale_snapshot_lines(env, items, SID) == ""
 
 
 def test_the_drift_runner_uses_a_short_timeout_and_the_normal_runner_the_long_one(monkeypatch):
     seen = []
-    monkeypatch.setattr(cli.shutil, "which", lambda name: "/usr/bin/git")
-    monkeypatch.setattr(cli, "make_git", lambda binary, timeout: seen.append((binary, timeout)))
-    cli._git_runner()
-    cli._drift_git_runner()
+    monkeypatch.setattr(env_module.shutil, "which", lambda name: "/usr/bin/git")
+    monkeypatch.setattr(
+        env_module, "make_git", lambda binary, timeout: seen.append((binary, timeout))
+    )
+    env_module.git_runner()
+    env_module.drift_git_runner()
     assert seen == [("/usr/bin/git", 60), ("/usr/bin/git", 3)]
 
 
 def test_stale_snapshot_lines_are_exactly_one_line_per_drifted_attached_item(env):
     _attach_two(env, DriftGit(stamps=(BOUNDARY,)))
-    items, _ = cli._load(env)
+    items, _ = env.load()
     line = "snapshot stale: 1 commit on app@feat/x since 2026-11-20 — verify before trusting"
-    assert cli._stale_snapshot_lines(env, items, SID) == (
+    assert hook_cmds.stale_snapshot_lines(env, items, SID) == (
         f"\ngitops/kube: {line}\ngitops/other: {line}"
     )
 
@@ -320,5 +323,5 @@ def test_stale_snapshot_lines_are_exactly_one_line_per_drifted_attached_item(env
 def test_stale_snapshot_lines_are_empty_without_git(env):
     _setup(env, DriftGit())
     env.drift_git = _no_git
-    items, _ = cli._load(env)
-    assert cli._stale_snapshot_lines(env, items, SID) == ""
+    items, _ = env.load()
+    assert hook_cmds.stale_snapshot_lines(env, items, SID) == ""

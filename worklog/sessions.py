@@ -17,6 +17,8 @@ from .items import Item
 from .precommit import SESSIONS_PATH
 
 SESSIONS_FILE = SESSIONS_PATH
+# What ``oneoff`` and the Stop hook accept as a Claude Code session id.
+SESSION_ID = re.compile(r"[0-9a-f][0-9a-f-]{7,63}")
 _ID = re.compile(r"\S+")
 _REF = re.compile(r"[^/\s]+/[^/\s]+")
 _DATE = re.compile(r"\d{4}-\d{2}-\d{2}")

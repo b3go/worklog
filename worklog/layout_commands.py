@@ -2,18 +2,18 @@
 
 Registered only when the config names a layout file (``[layout] file``):
 they move repos, transcripts and memory to where that file puts them.
-Wiring only, like ``cli``; the logic is in ``relocate``, ``paths`` and
-``inventory``. Linux only: live sessions are found through ``/proc``."""
+Wiring only, like the other command modules; the logic is in ``relocate``,
+``paths`` and ``inventory``. Linux only: live sessions are found through ``/proc``."""
 
 from __future__ import annotations
 
 import argparse
-import os
 from collections.abc import Callable
 from functools import partial
-from typing import TYPE_CHECKING, TextIO
+from typing import TextIO
 
 from .defaults import DONE_DIR
+from .env import Env
 from .errors import WorklogError
 from .inventory import project_groups, render_repos, render_sessions, repo_state
 from .layout import Layout
@@ -24,15 +24,13 @@ from .system import (
     DiskProbe,
     find_repos,
     live_sessions,
+    own_pids,
     pid_alive,
     process_cwds,
     symlink_updates,
 )
 
-if TYPE_CHECKING:  # pragma: no cover - only for type checkers
-    from .cli import Env
-
-Command = Callable[["Env", argparse.Namespace, TextIO], int]
+Command = Callable[[Env, argparse.Namespace, TextIO], int]
 
 
 def cmd_inventory(env: Env, args: argparse.Namespace, out: TextIO) -> int:
@@ -62,7 +60,7 @@ def cmd_relocate(env: Env, args: argparse.Namespace, out: TextIO) -> int:
     for action in plan:
         print(describe(action), file=out)
     live = live_sessions(env.claude_dir / "sessions", partial(pid_alive, env.proc_dir))
-    live += process_cwds(env.proc_dir, {os.getpid(), os.getppid()})
+    live += process_cwds(env.proc_dir, own_pids())
     errors = check_plan(plan, probe, live)
     if errors:
         print("REFUSED, nothing changed:", file=out)

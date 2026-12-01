@@ -31,6 +31,7 @@ from test_cli_drift import BOUNDARY, SESSION_START, DriftGit, _marker, _record, 
 from worklog import cli
 from worklog.auth import BasicSession
 from worklog.config import config_path, load_config, render_config
+from worklog.env import configured_session
 from worklog.system import read_optional
 
 __all__ = ["env"]  # fixture used by name
@@ -324,7 +325,7 @@ def test_the_default_session_logs_in_as_the_config_says(env):
 
 def test_configured_session_with_a_token_uses_urllib(env):
     _configure(env, TRACKER)
-    session = cli.configured_session(env.config.trackers["work"], {"PAT": "secret"})
+    session = configured_session(env.config.trackers["work"], {"PAT": "secret"})
     assert (type(session), session._urlopen) == (BasicSession, urllib.request.urlopen)
 
 
@@ -345,7 +346,7 @@ def test_config_check_finds_an_auth_command_that_is_not_on_the_path(env):
 def test_configured_session_takes_the_token_a_command_prints(env):
     command = f'{{method = "command", argv = [{toml(sys.executable)}, "-c", "print(42)"]}}'
     _configure(env, TRACKER.replace('{method = "env", var = "PAT"}', command))
-    session = cli.configured_session(env.config.trackers["work"], {})
+    session = configured_session(env.config.trackers["work"], {})
     assert session._authorization == "Basic " + base64.b64encode(b":42").decode()
 
 
@@ -356,7 +357,7 @@ def test_configured_session_takes_the_token_from_the_keyring(env, monkeypatch):
     monkeypatch.setitem(sys.modules, "keyring.errors", errors)
     keyed = '{method = "keyring", service = "ado", user = "me"}'
     _configure(env, TRACKER.replace('{method = "env", var = "PAT"}', keyed))
-    session = cli.configured_session(env.config.trackers["work"], {})
+    session = configured_session(env.config.trackers["work"], {})
     assert session._authorization == "Basic " + base64.b64encode(b":ado-me").decode()
 
 

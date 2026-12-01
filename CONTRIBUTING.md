@@ -21,12 +21,15 @@ Python 3.13 and later; refresh them when a newer Python changes it.
 Logic lives in `worklog/*.py` as pure functions that take their I/O as
 parameters: readers (`load_items(paths, read)`, `load_layout(path, read)`),
 git runners and probes. `worklog/system.py` holds the real disk, git and
-process calls. `worklog/cli.py` and `worklog/layout_commands.py` wire things
-together and may do simple reads and globs themselves (state files,
-transcripts, the files `rewrite-paths` edits). No other module may import
-`os`, `subprocess`, `shutil`, `tempfile` or `tarfile` or call a `Path` method
-that reads, writes or lists; `tests/test_architecture.py` fails the build
-when one does. Nothing runs at import time. Failures worklog reports on
+process calls. `worklog/env.py` (`Env`, the locations and real I/O the
+commands use) and `worklog/cli.py` (the parser, the dispatch and `run()`)
+pick the real environment. The command modules (`item_cmds.py`,
+`check_cmds.py`, `hook_cmds.py`, `setup_cmds.py`, `layout_commands.py`) wire
+a command's logic to its I/O and may do simple reads, writes and globs
+themselves (state files, transcripts, the files `rewrite-paths` edits), but
+import no `os`, `subprocess`, `shutil`, `tempfile` or `tarfile`. No other
+module may import those or call a `Path` method that reads, writes or lists;
+`tests/test_architecture.py` fails the build when one does. Nothing runs at import time. Failures worklog reports on
 purpose are `WorklogError`s (`worklog/errors.py`); commands and hooks catch
 that base and `OSError`, never a list of builtin types.
 

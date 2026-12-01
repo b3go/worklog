@@ -1,6 +1,13 @@
-"""The I/O rule of CONTRIBUTING.md, enforced: only ``system``, ``cli`` and
-``layout_commands`` touch the disk, run processes or ask the OS; every other
-module takes readers, runners and probes as parameters."""
+"""The I/O rule of CONTRIBUTING.md, enforced in three tiers:
+
+- ``system`` does the real disk, git and process work; ``env`` and ``cli``
+  are the composition roots that pick the real environment, ``PATH`` lookups
+  and defaults. They may do anything.
+- The command modules wire a command's logic to its I/O: they may read,
+  write and list files directly, but import no OS, process or archive
+  module; processes and git go through ``system``.
+- Every other module is logic: it takes readers, runners and probes as
+  parameters and touches neither the disk nor the OS."""
 
 import ast
 from pathlib import Path
@@ -8,7 +15,14 @@ from pathlib import Path
 import pytest
 
 PACKAGE = Path(__file__).resolve().parent.parent / "worklog"
-WIRING = {"system.py", "cli.py", "layout_commands.py"}
+ROOTS = {"system.py", "env.py", "cli.py"}
+COMMAND_MODULES = {
+    "item_cmds.py",
+    "check_cmds.py",
+    "hook_cmds.py",
+    "setup_cmds.py",
+    "layout_commands.py",
+}
 BANNED_IMPORTS = {"os", "subprocess", "shutil", "tempfile", "tarfile", "socket", "keyring"}
 BANNED_CALLS = {
     "read_text",
@@ -37,8 +51,14 @@ BANNED_CALLS = {
     "expanduser",
     "resolve",
 }
+
+
+def _top_level(names: set[str]) -> list[Path]:
+    return sorted(PACKAGE / name for name in names)
+
+
 LOGIC_MODULES = sorted(
-    p for p in PACKAGE.rglob("*.py") if p.name not in WIRING or p.parent != PACKAGE
+    p for p in PACKAGE.rglob("*.py") if p.parent != PACKAGE or p.name not in ROOTS | COMMAND_MODULES
 )
 
 
@@ -64,19 +84,33 @@ def _banned_call(node: ast.AST) -> str:
     return f"line {node.lineno}: .{node.func.attr}()"
 
 
+def _nodes(path: Path) -> list[ast.AST]:
+    return list(ast.walk(ast.parse(path.read_text(encoding="utf-8"))))
+
+
 def _violations(path: Path) -> list[str]:
-    nodes = ast.walk(ast.parse(path.read_text(encoding="utf-8")))
-    return [found for node in nodes if (found := _banned_import(node) or _banned_call(node))]
+    return [found for node in _nodes(path) if (found := _banned_import(node) or _banned_call(node))]
 
 
-def test_the_package_has_logic_modules_to_check():
+def _import_violations(path: Path) -> list[str]:
+    return [found for node in _nodes(path) if (found := _banned_import(node))]
+
+
+def test_every_named_module_exists_and_the_logic_modules_are_the_rest():
+    present = {p.name for p in PACKAGE.glob("*.py")}
+    assert present >= ROOTS | COMMAND_MODULES
     assert {p.name for p in LOGIC_MODULES} >= {"items.py", "layout.py", "inventory.py"}
-    assert not WIRING & {p.name for p in LOGIC_MODULES if p.parent == PACKAGE}
+    assert not (ROOTS | COMMAND_MODULES) & {p.name for p in LOGIC_MODULES if p.parent == PACKAGE}
 
 
 @pytest.mark.parametrize("path", LOGIC_MODULES, ids=lambda p: p.relative_to(PACKAGE).as_posix())
 def test_logic_modules_do_no_disk_process_or_os_io(path):
     assert _violations(path) == []
+
+
+@pytest.mark.parametrize("path", _top_level(COMMAND_MODULES), ids=lambda p: p.name)
+def test_command_modules_leave_processes_and_the_os_to_system(path):
+    assert _import_violations(path) == []
 
 
 def test_the_checker_finds_the_calls_and_imports_it_bans(tmp_path):
@@ -89,3 +123,4 @@ def test_the_checker_finds_the_calls_and_imports_it_bans(tmp_path):
         "from subprocess import run",
         "line 3: .read_text()",
     ]
+    assert _import_violations(bad) == ["import os", "from subprocess import run"]
