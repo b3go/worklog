@@ -1,4 +1,5 @@
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -24,8 +25,9 @@ from worklog.ledger import (
 from worklog.transcripts import SessionSummary
 
 
-def _item(slug, status="active", extra=""):
-    return parse_item(item_text(status=status, extra=extra), Path(f"/w/items/gitops/{slug}.md"))
+def _item(slug, status="active", extra="", linked=()):
+    item = parse_item(item_text(status=status, extra=extra), Path(f"/w/items/gitops/{slug}.md"))
+    return replace(item, linked=tuple(linked))
 
 
 OLD = LedgerRecord(
@@ -155,11 +157,11 @@ def _record(**evidence):
 
 
 def test_candidate_items_match_open_items_by_work_item_or_pr():
-    by_wi = _item("wi", extra="ado: [117532]\n")
+    by_wi = _item("wi", extra="work: [117532]\n")
     by_pr = _item("pr", status="waiting", extra="prs: [19062]\n")
-    done = _item("done", status="done", extra="ado: [117532]\n")
+    done = _item("done", status="done", extra="work: [117532]\n")
     parked = _item("parked", status="parked", extra="prs: [19062]\n")
-    other = _item("other", extra="ado: [1]\nprs: [2]\n")
+    other = _item("other", extra="work: [1]\nprs: [2]\n")
     items = [by_wi, by_pr, done, parked, other]
     record = _record(work_items=[117532], pull_requests=[19062])
     assert candidate_items(items, record) == [by_wi, by_pr]
@@ -188,7 +190,7 @@ def test_candidate_items_match_a_repo_at_branch_entry_against_the_checkouts(
 
 
 def test_candidate_items_of_a_session_without_evidence_is_empty():
-    assert candidate_items([_item("a", extra="ado: [1]\nrepos: [r@feat/x]\n")], _record()) == []
+    assert candidate_items([_item("a", extra="work: [1]\nrepos: [r@feat/x]\n")], _record()) == []
 
 
 def test_merge_unions_the_created_work_items_and_prs():
@@ -223,25 +225,25 @@ def test_tombstone_line_is_compact_json_with_a_newline():
 
 
 def test_effective_oneoffs_drops_sessions_attached_to_an_item():
-    attached = _item("kube", extra="sessions:\n- id: s2\n")
+    attached = _item("kube", linked=["s2"])
     assert effective_oneoffs({"s1": "", "s2": ""}, [attached, _item("other")]) == {"s1"}
 
 
 def test_attached_ids_collects_every_session_of_every_item():
     items = [
-        _item("a", extra="sessions:\n- id: s1\n- id: s2\n"),
-        _item("b", status="done", extra="sessions:\n- id: s3\n"),
+        _item("a", linked=["s1", "s2"]),
+        _item("b", status="done", linked=["s3"]),
     ]
     assert attached_ids(items) == {"s1", "s2", "s3"}
 
 
 def test_auto_attach_items_needs_a_checked_out_branch_or_a_created_item():
     by_branch = _item("branch", extra="repos: [app@feat/x]\n")
-    by_wi = _item("wi", extra="ado: [7]\n")
+    by_wi = _item("wi", extra="work: [7]\n")
     by_pr = _item("pr", extra="prs: [9]\n")
-    mention_only = _item("mention", extra="ado: [8]\nprs: [10]\n")
+    mention_only = _item("mention", extra="work: [8]\nprs: [10]\n")
     default_branch = _item("main", extra="repos: [app@main]\n")
-    closed = _item("closed", status="done", extra="ado: [7]\n")
+    closed = _item("closed", status="done", extra="work: [7]\n")
     record = LedgerRecord(
         session_id="s1",
         checkouts=[["/s/g/app", "feat/x"], ["/s/g/app", "main"]],
@@ -268,7 +270,7 @@ def test_merge_keeps_the_earliest_start_and_adopts_one_when_none_is_known():
 
 def test_candidate_and_auto_attach_items_match_refs_in_any_stored_form():
     by_ref = _item("ref", extra="work: ['ado:7']\nprs: ['gh:o/r#3']\n")
-    by_legacy = _item("legacy", extra="ado: [8]\n")
+    by_legacy = _item("legacy", extra="work: [8]\n")
     other = _item("other", extra="work: ['gh:o/r#7']\n")
     record = _record(
         work_items=[7, 8],

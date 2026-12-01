@@ -1,11 +1,11 @@
-"""Refs, GitHub trackers and ``migrate work`` through ``main``."""
+"""Refs and GitHub trackers through ``main``."""
 
 import datetime as dt
 import json
 from dataclasses import replace
 from types import SimpleNamespace
 
-from conftest import item_text, write_item
+from conftest import write_item
 from test_cli import (
     SID,
     TS,
@@ -14,9 +14,9 @@ from test_cli import (
     _stop_event,
     env,
     hook,
+    link,
     run,
     stop_hook,
-    tree,
     write_layout,
 )
 
@@ -194,11 +194,8 @@ def _pr_finding(pr):
 
 def test_session_start_keeps_a_pr_finding_while_the_item_lists_the_pr_in_any_form(env):
     _configure(env)
-    write_item(
-        env.items_dir,
-        "app",
-        extra="prs: ['gh:o/r#8', 'ado:5']\nsessions:\n- id: s1\n",
-    )
+    write_item(env.items_dir, "app", extra="prs: ['gh:o/r#8', 'ado:5']\n")
+    link(env, "app", "s1")
     _digest_json(
         env,
         [_pr_finding("gh:o/r#8"), _pr_finding("ado:5"), _pr_finding(8), _pr_finding("gh:o/r#9")],
@@ -213,12 +210,12 @@ def test_session_start_keeps_a_pr_finding_while_the_item_lists_the_pr_in_any_for
 
 def test_set_stores_urls_and_refs_in_their_shortest_form_under_work(env):
     _configure(env)
-    path = write_item(env.items_dir, "app", extra="ado: ['gh:o/r#1']\n")
+    path = write_item(env.items_dir, "app", extra="work: ['gh:o/r#1']\n")
     code, out = run(
         env,
         "set",
         "app",
-        "ado+=https://github.com/o/r/issues/2",
+        "work+=https://github.com/o/r/issues/2",
         "prs+=https://github.com/o/r/pull/3,ado:4",
         "--no-commit",
     )
@@ -271,76 +268,6 @@ def test_show_and_index_link_github_refs(env):
     assert run(env, "index")[0] == 0
     row = (env.worklog_dir / "INDEX.md").read_text(encoding="utf-8").splitlines()[11]
     assert "| [o/r#2](https://github.com/o/r/issues/2) | ado:!5 |" in row
-
-
-# -------------------------------------------------------------- migrate work
-
-
-def _ado_items(env):
-    write_layout(env)
-    a = write_item(env.items_dir, "a", extra="ado: [1, 2]\nprs: [3]\n")
-    b = write_item(env.items_dir / "_done", "b", status="done", extra="ado: [4]\n")
-    c = write_item(env.items_dir, "c", extra="work: [5]\n")
-    return a, b, c
-
-
-def test_migrate_work_dry_run_reports_each_item_and_changes_nothing(env):
-    _ado_items(env)
-    env.git = lambda: (_ for _ in ()).throw(AssertionError("git must not run"))
-    before = tree(env.worklog_dir)
-    assert run(env, "migrate", "work") == (
-        0,
-        "items/gitops/a.md: 1 lines change\n"
-        "items/_done/gitops/b.md: 1 lines change\n"
-        "would rename (pass --apply) ado: to work: in 2 items\n",
-    )
-    assert tree(env.worklog_dir) == before
-
-
-def test_migrate_work_apply_renames_the_key_in_place_and_commits_each_item(env):
-    a, b, c = _ado_items(env)
-    untouched = c.read_text(encoding="utf-8")
-    git = _fake_git(env, _ok(), _ok(), _ok(), _ok())
-    code, out = run(env, "migrate", "work", "--apply")
-    assert (code, out.splitlines()[-1]) == (0, "renamed ado: to work: in 2 items")
-    assert a.read_text(encoding="utf-8") == item_text(extra="work: [1, 2]\nprs: [3]\n")
-    assert b.read_text(encoding="utf-8") == item_text(status="done", extra="work: [4]\n")
-    assert c.read_text(encoding="utf-8") == untouched
-    assert git.calls[1][1] == [
-        "commit",
-        "-m",
-        "chore(gitops/a): rename ado: to work:",
-        "--",
-        "items/gitops/a.md",
-    ]
-    assert git.calls[3][1][-1] == "items/_done/gitops/b.md"
-
-
-def test_migrate_work_apply_without_commit_writes_and_then_finds_nothing_left(env):
-    _ado_items(env)
-    env.git = lambda: (_ for _ in ()).throw(AssertionError("git must not run"))
-    assert run(env, "migrate", "work", "--apply", "--no-commit")[0] == 0
-    assert run(env, "migrate", "work", "--apply") == (0, "renamed ado: to work: in 0 items\n")
-
-
-def test_migrate_work_stops_at_the_first_failed_commit(env):
-    a, b, _ = _ado_items(env)
-    _fake_git(env, SimpleNamespace(returncode=128, stdout="", stderr="fatal: nope\n"))
-    code, out = run(env, "migrate", "work", "--apply")
-    assert (code, out.splitlines()[-2:]) == (1, ["git add failed:", "fatal: nope"])
-    assert ("work:" in a.read_text(encoding="utf-8"), "ado:" in b.read_text(encoding="utf-8")) == (
-        True,
-        True,
-    )
-
-
-def test_migrate_work_warns_about_broken_items(env):
-    write_layout(env)
-    (env.items_dir / "gitops").mkdir()
-    (env.items_dir / "gitops" / "bad.md").write_text("broken")
-    assert run(env, "migrate", "work")[1].splitlines()[0] == (
-        "warning: 1 broken item file ignored: gitops/bad; run `worklog check`"
-    )
 
 
 # -------------------------------------------------------------- forgotten sessions
@@ -439,7 +366,8 @@ def test_stop_suggests_the_item_a_session_mentions_by_url(env):
 
 def test_session_start_renders_refs_of_the_default_tracker_with_links(env):
     _configure(env, WORK_CONFIG)
-    write_item(env.items_dir, "app", extra=WORK_ITEM + "sessions:\n- id: s1\n")
+    write_item(env.items_dir, "app", extra=WORK_ITEM)
+    link(env, "app", "s1")
     write_item(env.items_dir, "other", extra=WORK_ITEM)
     _digest_json(env, [_pr_finding(9)])
     _, out = hook(env, {"cwd": str(env.home / "src"), "session_id": "s1"})

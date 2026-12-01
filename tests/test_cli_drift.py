@@ -214,7 +214,7 @@ def test_check_reports_one_finding_per_drifted_open_item_skipping_items_without_
     _setup(env, DriftGit(stamps=(BOUNDARY + 3 * 86400, BOUNDARY + 3 * 86400 + 1)), attach=False)
     write_item(env.items_dir, "other", updated="2026-11-22", extra="repos: [app@feat/x]\n")
     write_item(env.items_dir, "plain", extra="")
-    assert run(env, "check", "--no-ado") == (
+    assert run(env, "check", "--no-trackers") == (
         0,
         "gitops/kube: snapshot stale, 2 commits on app@feat/x since 2026-11-20; "
         "rewrite State & next steps and `worklog commit`\n"
@@ -226,9 +226,9 @@ def test_check_reports_one_finding_per_drifted_open_item_skipping_items_without_
 
 def test_check_is_quiet_for_fresh_items_and_survives_a_missing_git(env):
     _setup(env, DriftGit(stamps=()), attach=False)
-    assert run(env, "check", "--no-ado") == (0, "0 findings\n")
+    assert run(env, "check", "--no-trackers") == (0, "0 findings\n")
     env.drift_git = _no_git
-    assert run(env, "check", "--no-ado") == (0, "0 findings\n")
+    assert run(env, "check", "--no-trackers") == (0, "0 findings\n")
 
 
 def test_digest_counts_drift_as_its_own_kind(env):

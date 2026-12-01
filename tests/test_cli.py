@@ -67,6 +67,12 @@ def write_config(env, monkeypatch, extra=""):
     monkeypatch.setenv("WORKLOG_CONFIG", str(path))
 
 
+def link(env, slug, sid, group="gitops"):
+    """Record ``sid`` on item ``group/slug`` in ``sessions.tsv``."""
+    with (env.worklog_dir / "sessions.tsv").open("a", encoding="utf-8", newline="\n") as file:
+        file.write(f"{sid}\t{group}/{slug}\t2026-11-20\n")
+
+
 def write_layout(env, data=None):
     root = str(env.home / "src")
     (env.worklog_dir / "layout.yaml").write_text(yaml.safe_dump(data or layout_data(root)))
@@ -196,16 +202,6 @@ def test_attach_appends_a_line_to_sessions_tsv_and_leaves_the_item_alone(env):
     assert (code, out) == (0, "attached s1 to gitops/kube\n")
     assert path.read_text(encoding="utf-8") == before
     assert _tsv(env) == _link("s0", "gitops/other") + _link("s1")
-
-
-def test_attach_counts_a_legacy_frontmatter_session_as_attached(env):
-    write_layout(env)
-    write_item(env.items_dir, "kube", extra="sessions:\n- id: s1\n")
-    assert run(env, "attach", "kube", "--session", "s1") == (
-        0,
-        "s1 is already attached to gitops/kube; nothing written\n",
-    )
-    assert not (env.worklog_dir / "sessions.tsv").exists()
 
 
 def test_attach_twice_writes_and_commits_nothing_and_says_so(env):
@@ -820,7 +816,7 @@ def test_check_flags_a_done_item_that_still_sits_among_the_open_ones(env):
     write_layout(env)
     write_item(env.items_dir, "kube", status="done")
     write_item(env.items_dir / "_done", "old", status="done")
-    code, out = run(env, "check", "--no-ado")
+    code, out = run(env, "check", "--no-trackers")
     assert (code, out) == (
         0,
         "gitops/kube: done; run `worklog close gitops/kube`\n1 findings\n",
@@ -1054,7 +1050,7 @@ class _AdoSession:
 
 def _check_env(env, session):
     write_layout(env)
-    write_item(env.items_dir, "fin", extra="ado: [7]\n", updated="2026-11-24")
+    write_item(env.items_dir, "fin", extra="work: [7]\n", updated="2026-11-24")
     write_item(env.items_dir, "old", updated="2026-11-01")
     project = env.claude_dir / "projects" / "-p"
     project.mkdir()
@@ -1107,7 +1103,7 @@ def test_check_reports_work_in_progress_above_the_limit_and_parked_without_revis
     for slug in ("a", "b", "c", "d"):
         write_item(env.items_dir, slug)
     write_item(env.items_dir, "shelf", status="parked")
-    code, output = run(env, "check", "--no-ado")
+    code, output = run(env, "check", "--no-trackers")
     assert (code, output) == (
         0,
         "gitops/shelf: parked without revisit; set when to look again\n"
@@ -1124,7 +1120,7 @@ def test_check_lists_each_broken_item_file_as_a_finding(env):
     bad.write_text("no frontmatter\n")
     worse = env.items_dir / "gitops" / "worse.md"
     worse.write_text("---\ntitle: x\n---\n")
-    code, out = run(env, "check", "--no-ado")
+    code, out = run(env, "check", "--no-trackers")
     assert code == 0
     assert out == (
         f"broken item: {bad}: must start with a '---' line\n"
@@ -1141,8 +1137,8 @@ def test_check_without_ado_never_builds_a_session(env):
         env.worklog_dir, env.claude_dir, env.home, TODAY, env.proc_dir, explode, config=env.config
     )
     write_layout(env)
-    write_item(env.items_dir, "fin", extra="ado: [7]\n")
-    assert run(no_ado, "check", "--no-ado") == (0, "0 findings\n")
+    write_item(env.items_dir, "fin", extra="work: [7]\n")
+    assert run(no_ado, "check", "--no-trackers") == (0, "0 findings\n")
 
 
 def test_check_fails_cleanly_when_ado_is_unreachable(env):
@@ -1150,7 +1146,7 @@ def test_check_fails_cleanly_when_ado_is_unreachable(env):
         raise TrackerError("ado-auth helper not importable: no module")
 
     write_layout(env)
-    write_item(env.items_dir, "x", extra="ado: [7]\n")
+    write_item(env.items_dir, "x", extra="work: [7]\n")
     code, output = run(
         Env(
             env.worklog_dir,
@@ -1206,7 +1202,7 @@ def _ado_env(env, session_factory):
 
 
 def test_check_reports_completed_and_abandoned_prs_of_open_items_after_work_items(env):
-    write_item(env.items_dir, "rollout", status="waiting", extra="ado: [7]\nprs: [11, 12, 13]\n")
+    write_item(env.items_dir, "rollout", status="waiting", extra="work: [7]\nprs: [11, 12, 13]\n")
     write_item(env.items_dir, "shelf", status="parked", extra="revisit: 2026-12-30\nprs: [14]\n")
     session = _RoutedAdo(
         {
@@ -1258,7 +1254,7 @@ DIGEST_TEXT = (
 
 
 def _digest_items(env):
-    write_item(env.items_dir, "fin", extra="ado: [7]\n")
+    write_item(env.items_dir, "fin", extra="work: [7]\n")
     write_item(env.items_dir, "old", updated="2026-11-01")
     write_item(env.items_dir, "rollout", status="waiting", extra="prs: [11]\n")
 
@@ -1283,7 +1279,7 @@ def test_digest_counts_every_kind_of_local_finding(env):
     for slug in ("a", "b", "c"):
         write_item(env.items_dir, slug)
     long_state = "## State & next steps\n\n" + "line\n" * 41
-    write_item(env.items_dir, "fin", extra="ado: [7]\n", body=long_state)
+    write_item(env.items_dir, "fin", extra="work: [7]\n", body=long_state)
     write_item(env.items_dir, "old", updated="2026-11-01")
     write_item(env.items_dir, "shelf", status="parked")
     (env.items_dir / "gitops" / "bad.md").write_text("no frontmatter\n")
@@ -1374,7 +1370,7 @@ class _NotJson:
     ],
 )
 def test_digest_records_an_ado_failure_as_a_finding_and_still_succeeds(env, factory, reason):
-    write_item(env.items_dir, "fin", extra="ado: [7]\n")
+    write_item(env.items_dir, "fin", extra="work: [7]\n")
     code, out = run(_ado_env(env, factory), "digest")
     target = env.worklog_dir / ".state" / "digest.md"
     assert (code, out) == (0, f"wrote {target}; findings: 1 (1 tracker failed)\n")
@@ -1436,7 +1432,8 @@ def _never_ado(name):
 
 def test_session_start_ends_with_the_digest_line_and_findings_of_the_attached_item(env):
     write_layout(env)
-    write_item(env.items_dir, "rollout", extra="sessions:\n- id: s1\n  started: 2026-11-20\n")
+    write_item(env.items_dir, "rollout")
+    link(env, "rollout", "s1")
     write_item(env.items_dir, "old")
     _write_digest(env, DIGEST_TEXT)
     hook_env = _ado_env(env, _never_ado)
@@ -1564,12 +1561,12 @@ def test_relocate_apply_moves_a_repo_and_its_real_linked_worktree_and_repairs_th
 
 # The always-on rules at the end of every SessionStart context under a root.
 HOOK_RULES = RULES.format(cli="worklog")
-ONE_ITEM_ATTACHED = "sessions:\n- id: s1\n  started: 2026-11-20\n"
 
 
 def test_session_start_of_a_startup_session_attached_to_one_item_sets_the_session_title(env):
     write_layout(env)
-    write_item(env.items_dir, "kube", title="Kubelogin", extra=ONE_ITEM_ATTACHED)
+    write_item(env.items_dir, "kube", title="Kubelogin")
+    link(env, "kube", "s1")
     cwd = str(env.home / "src" / "gitops")
     code, out = hook(env, {"cwd": cwd, "session_id": "s1", "source": "startup"})
     assert code == 0
@@ -1593,7 +1590,8 @@ def test_session_start_of_a_startup_session_attached_to_one_item_sets_the_sessio
 
 
 def test_session_start_failure_output_is_exactly_the_failure_context_without_a_title(env):
-    write_item(env.items_dir, "kube", extra=ONE_ITEM_ATTACHED)
+    write_item(env.items_dir, "kube")
+    link(env, "kube", "s1")
     code, out = hook(env, {"cwd": "/src", "session_id": "s1", "source": "startup"})
     assert code == 0
     assert json.loads(out) == {
@@ -1609,7 +1607,8 @@ def test_session_start_failure_output_is_exactly_the_failure_context_without_a_t
 
 def test_session_start_outside_the_root_prints_no_title_even_for_an_attached_session(env):
     write_layout(env)
-    write_item(env.items_dir, "kube", extra=ONE_ITEM_ATTACHED)
+    write_item(env.items_dir, "kube")
+    link(env, "kube", "s1")
     event = {"cwd": "/somewhere/else", "session_id": "s1", "source": "startup"}
     assert hook(env, event) == (0, "")
 
@@ -1630,14 +1629,14 @@ def _session_note(env, name, timestamp):
 
 def test_check_days_limits_how_far_back_unlinked_sessions_are_looked_for(env):
     write_layout(env)
-    write_item(env.items_dir, "fin", extra="ado: [7]\n")
+    write_item(env.items_dir, "fin", extra="work: [7]\n")
     _session_note(env, "five-days", "2026-11-19T10:00:00Z")
     _session_note(env, "two-days", "2026-11-22T10:00:00Z")
     attach = "attach it with `worklog attach gitops/fin --session {}`"
     five = f"gitops/fin: session five-days (untitled) mentions WI 7; {attach.format('five-days')}\n"
     two = f"gitops/fin: session two-days (untitled) mentions WI 7; {attach.format('two-days')}\n"
-    assert run(env, "check", "--no-ado") == (0, five + two + "2 findings\n")
-    assert run(env, "check", "--no-ado", "--days", "3") == (0, two + "1 findings\n")
+    assert run(env, "check", "--no-trackers") == (0, five + two + "2 findings\n")
+    assert run(env, "check", "--no-trackers", "--days", "3") == (0, two + "1 findings\n")
 
 
 def test_check_rejects_a_days_value_that_is_not_a_number(env, capsys):
@@ -1700,7 +1699,7 @@ def test_run_wires_argv_home_today_and_stdout_into_the_command(env, monkeypatch,
     set_home(monkeypatch, env.home)
     claude = env.home / ".claude"
     (claude / "projects" / "-p").mkdir(parents=True)
-    write_item(env.items_dir, "fin", extra="ado: [7]\n")
+    write_item(env.items_dir, "fin", extra="work: [7]\n")
     write_item(env.items_dir, "old", updated="2026-11-01")
     record = {
         "type": "user",
@@ -1708,7 +1707,7 @@ def test_run_wires_argv_home_today_and_stdout_into_the_command(env, monkeypatch,
         "message": {"content": "PBI 000007"},
     }
     (claude / "projects" / "-p" / "s9.jsonl").write_text(json.dumps(record) + "\n")
-    monkeypatch.setattr(sys, "argv", ["worklog", "check", "--no-ado"])
+    monkeypatch.setattr(sys, "argv", ["worklog", "check", "--no-trackers"])
     assert cli.run() == 0
     assert capsys.readouterr().out == (
         "gitops/old: active but not updated since 2026-11-01; update it, or set it waiting "
@@ -1743,10 +1742,10 @@ def test_run_hands_stdout_to_the_session_start_hook(env, monkeypatch, capsys):
 
 TOP_HELP = """\
 usage: worklog [-h] [--version]
-               {init,doctor,index,new,set,show,ready,attach,oneoff,close,check,digest,backup,commit,precommit,session-start,stop,migrate-sessions,migrate,config,inventory,relocate,rewrite-paths} ...
+               {init,doctor,index,new,set,show,ready,attach,oneoff,close,check,digest,backup,commit,precommit,session-start,stop,config,inventory,relocate,rewrite-paths} ...
 
 positional arguments:
-  {init,doctor,index,new,set,show,ready,attach,oneoff,close,check,digest,backup,commit,precommit,session-start,stop,migrate-sessions,migrate,config,inventory,relocate,rewrite-paths}
+  {init,doctor,index,new,set,show,ready,attach,oneoff,close,check,digest,backup,commit,precommit,session-start,stop,config,inventory,relocate,rewrite-paths}
     init                create the data directory and a starter config
     doctor              check the install, config, data dir and hooks
     index               regenerate INDEX.md (untracked)
@@ -1764,10 +1763,6 @@ positional arguments:
     precommit           commit guard for the pre-commit hook
     session-start       SessionStart hook (reads hook JSON on stdin)
     stop                Stop hook: ledger, auto-attach, else remind once
-    migrate-sessions    move sessions: entries to sessions.tsv (dry run by
-                        default)
-    migrate             rename ado: to work: in every item (dry run by
-                        default)
     config              print the effective config, without secrets
     inventory           write inventory/sessions.md and repos.md
     relocate            move groups per the layout file (dry run)
@@ -1780,10 +1775,10 @@ options:
 
 PLAIN_TOP_HELP = """\
 usage: worklog [-h] [--version]
-               {init,doctor,index,new,set,show,ready,attach,oneoff,close,check,digest,backup,commit,precommit,session-start,stop,migrate-sessions,migrate,config} ...
+               {init,doctor,index,new,set,show,ready,attach,oneoff,close,check,digest,backup,commit,precommit,session-start,stop,config} ...
 
 positional arguments:
-  {init,doctor,index,new,set,show,ready,attach,oneoff,close,check,digest,backup,commit,precommit,session-start,stop,migrate-sessions,migrate,config}
+  {init,doctor,index,new,set,show,ready,attach,oneoff,close,check,digest,backup,commit,precommit,session-start,stop,config}
     init                create the data directory and a starter config
     doctor              check the install, config, data dir and hooks
     index               regenerate INDEX.md (untracked)
@@ -1801,10 +1796,6 @@ positional arguments:
     precommit           commit guard for the pre-commit hook
     session-start       SessionStart hook (reads hook JSON on stdin)
     stop                Stop hook: ledger, auto-attach, else remind once
-    migrate-sessions    move sessions: entries to sessions.tsv (dry run by
-                        default)
-    migrate             rename ado: to work: in every item (dry run by
-                        default)
     config              print the effective config, without secrets
 
 options:
@@ -1874,10 +1865,9 @@ options:
 usage: worklog check [-h] [--no-trackers] [--days DAYS]
 
 options:
-  -h, --help            show this help message and exit
-  --no-trackers, --no-ado
-                        skip the work item and PR lookups
-  --days DAYS           session look-back window
+  -h, --help     show this help message and exit
+  --no-trackers  skip the work item and PR lookups
+  --days DAYS    session look-back window
 """,
     "digest": """\
 usage: worklog digest [-h]
@@ -1954,7 +1944,7 @@ options:
   --owner {me,external}
                         waiting items: whose move
   --revisit REVISIT     parked items: YYYY-MM-DD
-  --work, --ado WORK    work item ids, refs or URLs, comma-separated
+  --work WORK           work item ids, refs or URLs, comma-separated
   --repos REPOS         repo or repo@branch, comma-separated
   --prs PRS             open PR ids, refs or URLs, comma-separated
   --blocked-by BLOCKED_BY
@@ -1990,25 +1980,6 @@ usage: worklog ready [-h]
 
 options:
   -h, --help  show this help message and exit
-""",
-    "migrate-sessions": """\
-usage: worklog migrate-sessions [-h] [--apply] [--no-commit]
-
-options:
-  -h, --help   show this help message and exit
-  --apply
-  --no-commit  write, do not commit
-""",
-    "migrate": """\
-usage: worklog migrate [-h] [--apply] [--no-commit] {work}
-
-positional arguments:
-  {work}       what to migrate
-
-options:
-  -h, --help   show this help message and exit
-  --apply
-  --no-commit  write, do not commit
 """,
     "config": """\
 usage: worklog config [-h] [--check]
@@ -2507,7 +2478,8 @@ def test_stop_lists_the_candidates_when_several_items_match(env):
 
 def test_stop_lets_an_attached_session_end_without_reading_its_transcript(env):
     write_layout(env)
-    write_item(env.items_dir, "kube", extra=f"sessions:\n- id: {SID}\n")
+    write_item(env.items_dir, "kube")
+    link(env, "kube", SID)
     assert stop_hook(env, _stop_event(env)) == (0, "")
     assert not (env.worklog_dir / ".state").exists()
 
@@ -2618,7 +2590,7 @@ def _working_session(env, sid, cwd, text="hello"):
 
 def test_check_reports_forgotten_working_sessions_and_skips_one_offs(env):
     write_layout(env)
-    write_item(env.items_dir, "fin", extra="ado: [7]\n")
+    write_item(env.items_dir, "fin", extra="work: [7]\n")
     cwd = str(env.home / "src" / "gitops")
     _working_session(env, "aaaaaaaa1", cwd)
     _working_session(env, "bbbbbbbb2", cwd)
@@ -2626,7 +2598,7 @@ def test_check_reports_forgotten_working_sessions_and_skips_one_offs(env):
     _working_session(env, "dddddddd4", cwd, text="PBI 000007")
     run(env, "oneoff", "--session", "bbbbbbbb2")
     run(env, "oneoff", "--session", "dddddddd4")
-    assert run(env, "check", "--no-ado") == (
+    assert run(env, "check", "--no-trackers") == (
         0,
         "gitops/fin: session cccccccc3 (title cccccccc3) mentions WI 7; attach it with "
         "`worklog attach gitops/fin --session cccccccc3`\n"
@@ -2637,7 +2609,7 @@ def test_check_reports_forgotten_working_sessions_and_skips_one_offs(env):
 
 
 def test_check_without_a_layout_exits_2(env):
-    assert run(env, "check", "--no-ado")[0] == 2
+    assert run(env, "check", "--no-trackers")[0] == 2
 
 
 # ------------------------------------------------------------ data directory
@@ -2985,7 +2957,8 @@ def test_attach_cancels_the_one_off_of_the_session_with_a_tombstone(env):
 
 def test_attach_of_an_already_attached_one_off_session_still_cancels_the_one_off(env):
     write_layout(env)
-    write_item(env.items_dir, "kube", extra=f"sessions:\n- id: {SID}\n")
+    write_item(env.items_dir, "kube")
+    link(env, "kube", SID)
     (env.worklog_dir / ".state").mkdir()
     (env.worklog_dir / ".state" / "oneoffs.jsonl").write_text(f'{{"session_id":"{SID}"}}\n')
     code, out = run(env, "attach", "kube", "--session", SID, "--no-commit")
@@ -3003,7 +2976,8 @@ def test_attach_without_a_one_off_writes_no_tombstone(env):
 
 def test_oneoff_of_an_attached_session_writes_nothing_because_attachment_wins(env):
     write_layout(env)
-    write_item(env.items_dir, "kube", extra=f"sessions:\n- id: {SID}\n")
+    write_item(env.items_dir, "kube")
+    link(env, "kube", SID)
     assert run(env, "oneoff", "--session", SID) == (
         0,
         f"{SID} is attached to an item, which wins over a one-off; nothing written\n",
@@ -3020,12 +2994,13 @@ def test_check_reports_nothing_for_a_session_both_attached_and_listed_as_one_off
         f'{{"session_id":"{SID}","reason":"old","recorded":"2026-11-20"}}\n'
     )
     _working_session(env, SID, str(env.home / "src" / "gitops"))
-    assert run(env, "check", "--no-ado") == (0, "0 findings\n")
+    assert run(env, "check", "--no-trackers") == (0, "0 findings\n")
 
 
 def test_stop_treats_an_attached_session_listed_as_one_off_as_attached(env):
     write_layout(env)
-    write_item(env.items_dir, "kube", extra=f"sessions:\n- id: {SID}\n")
+    write_item(env.items_dir, "kube")
+    link(env, "kube", SID)
     (env.worklog_dir / ".state").mkdir()
     (env.worklog_dir / ".state" / "oneoffs.jsonl").write_text(f'{{"session_id":"{SID}"}}\n')
     assert stop_hook(env, _stop_event(env)) == (0, "")
@@ -3123,7 +3098,8 @@ def test_digest_writes_digest_json_with_the_structured_findings(env):
 
 def test_session_start_recounts_the_digest_against_current_attachments_and_one_offs(env):
     write_layout(env)
-    write_item(env.items_dir, "kube", extra="sessions:\n- id: aaaaaaaa1\n")
+    write_item(env.items_dir, "kube")
+    link(env, "kube", "aaaaaaaa1")
     run(env, "oneoff", "--session", "bbbbbbbb2")
     _write_digest_json(env, [_forgotten(s) for s in ("aaaaaaaa1", "bbbbbbbb2", "cccccccc3")])
     _write_digest(env, DIGEST_TEXT)
@@ -3136,7 +3112,8 @@ def test_session_start_recounts_the_digest_against_current_attachments_and_one_o
 
 def test_session_start_falls_back_to_the_markdown_digest_when_the_json_is_unreadable(env):
     write_layout(env)
-    write_item(env.items_dir, "rollout", extra="sessions:\n- id: s1\n")
+    write_item(env.items_dir, "rollout")
+    link(env, "rollout", "s1")
     (env.worklog_dir / ".state").mkdir()
     (env.worklog_dir / ".state" / "digest.json").write_text("not json")
     _write_digest(env, DIGEST_TEXT)
@@ -3156,7 +3133,8 @@ def test_session_start_shows_nothing_for_a_stale_json_digest_older_than_yesterda
 
 def test_session_start_judges_flag_findings_by_today_and_lists_the_attached_items_ones(env):
     write_layout(env)
-    write_item(env.items_dir, "old", updated="2026-11-01", extra="sessions:\n- id: s1\n")
+    write_item(env.items_dir, "old", updated="2026-11-01")
+    link(env, "old", "s1")
     stale = {
         "kind": "stale",
         "text": "gitops/old: active but not updated",

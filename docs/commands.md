@@ -23,8 +23,6 @@ An `<item>` is `group/slug`, or just the slug when it is unambiguous.
 | `worklog backup [--dest DIR] [--keep N]` | write a tar.gz of the repo bundle and `.state/` into `DIR` (default `$WORKLOG_BACKUP_DIR`), keep the newest `N` (default 7) | [Backup](digest-and-backup.md#backup) |
 | `worklog config [--check]` | print the effective config without secrets; `--check` also validates it | [Config file](configuration.md#config-file) |
 | `worklog session-start`, `worklog stop` | the Claude Code hooks; they read the hook's JSON on stdin and never fail a session | [Hooks](hooks.md) |
-| `worklog migrate-sessions [--apply] [--no-commit]` | move legacy `sessions:` entries to `sessions.tsv`, one commit per item; dry run without `--apply` | [migrate](#migrate) |
-| `worklog migrate work [--apply] [--no-commit]` | rename every item's `ado:` key to `work:`, one commit per item; dry run without `--apply` | [migrate](#migrate) |
 | `worklog inventory`, `relocate`, `rewrite-paths` | only with a layout file | [Layout file](configuration.md#layout-file) |
 
 `worklog --version` prints the installed version.
@@ -72,16 +70,7 @@ GitHub `/user`).
 `worklog check` reports: broken item files, done items not yet closed, stale
 and due items, parked items without or past `revisit`, work in progress above
 the limit, long state sections, snapshots behind their branches (`drift`),
-`blocked_by` refs to no item, legacy `sessions:` keys, bad lines or unknown
-items in `sessions.tsv`, references no tracker resolves, unattached sessions
-(see [Session ledger](hooks.md#session-ledger)), finished work items, merged
-or abandoned PRs; `--no-ado` is an alias of `--no-trackers`.
-
-## migrate
-
-`migrate-sessions` moves every item's `sessions:` entries, closed items
-included, into `sessions.tsv`, one commit per item; `migrate work` renames
-the `ado:` key of every item to `work:`, one commit per item. Without
-`--apply` both only print what they would change. A run that stops at a
-failed commit leaves the items before it done; commit the failed one with
-`worklog commit`, then rerun.
+`blocked_by` refs to no item, bad lines or unknown items in `sessions.tsv`,
+references no tracker resolves, unattached sessions (see [Session
+ledger](hooks.md#session-ledger)), finished work items, merged or abandoned
+PRs. `--no-trackers` skips the tracker lookups.

@@ -12,7 +12,6 @@ from worklog.items import (
     ItemError,
     blocker_findings,
     broken_warning,
-    changed_lines,
     close_item,
     decision_bullets,
     find_item,
@@ -32,7 +31,6 @@ from worklog.items import (
     waiting_text,
     waits_on_me,
     wip_items,
-    with_work_key,
 )
 
 # Unit tests run in the Azure DevOps profile the helpers once defaulted to.
@@ -46,7 +44,7 @@ def _item(**kwargs) -> Item:
 
 
 def test_parse_item_reads_frontmatter_and_body():
-    item = parse_item(item_text(extra="ado: [117532]\nprs: [19062]\nrepos: [k8s-admin]\n"), PATH)
+    item = parse_item(item_text(extra="work: [117532]\nprs: [19062]\nrepos: [k8s-admin]\n"), PATH)
     assert item == Item(
         slug="kubelogin",
         group_dir="gitops",
@@ -55,7 +53,7 @@ def test_parse_item_reads_frontmatter_and_body():
             "status": "active",
             "group": "gitops",
             "updated": dt.date(2026, 11, 24),
-            "ado": [117532],
+            "work": [117532],
             "prs": [19062],
             "repos": ["k8s-admin"],
         },
@@ -87,25 +85,33 @@ def test_parse_item_reads_frontmatter_and_body():
         (item_text(group="''"), "group must be a non-empty string"),
         (item_text(updated="2026-11-24T10:00:00"), "updated must be a date, not a timestamp"),
         (item_text(updated="soon"), "updated must be a date (YYYY-MM-DD)"),
-        (item_text(extra="ado: [abc]\n"), "ado must be a list of numbers or <tracker>:<id> refs"),
+        (item_text(extra="work: [abc]\n"), "work must be a list of numbers or <tracker>:<id> refs"),
         (item_text(extra="prs: [true]\n"), "prs must be a list of numbers or <tracker>:<id> refs"),
-        (item_text(extra="ado: 117532\n"), "ado must be a list of numbers or <tracker>:<id> refs"),
+        (
+            item_text(extra="work: 117532\n"),
+            "work must be a list of numbers or <tracker>:<id> refs",
+        ),
         (
             item_text(extra="work: ['gh:x']\n"),
             "work must be a list of numbers or <tracker>:<id> refs",
         ),
         (
+            item_text(extra="ado: [2]\n"),
+            "key 'ado' is no longer supported: it was renamed to 'work'",
+        ),
+        (
             item_text(extra="work: [1]\nado: [2]\n"),
-            "both work and ado; ado is the old name of work, keep one",
+            "key 'ado' is no longer supported: it was renamed to 'work'",
+        ),
+        (
+            item_text(extra="sessions:\n- id: s1\n"),
+            "key 'sessions' is no longer supported: session links live in sessions.tsv",
+        ),
+        (
+            item_text(extra="sessions: []\n"),
+            "key 'sessions' is no longer supported: session links live in sessions.tsv",
         ),
         (item_text(extra="repos: [1]\n"), "repos must be a list of strings"),
-        (item_text(extra="sessions: abc\n"), "sessions must be a list"),
-        (item_text(extra="sessions: [{rc: x}]\n"), "every session needs a string id"),
-        (item_text(extra="sessions: [{id: a, pid: 1}]\n"), "unknown session keys ['pid']"),
-        (
-            item_text(extra="sessions: [{id: a, started: later}]\n"),
-            "sessions.started must be a date (YYYY-MM-DD)",
-        ),
         (item_text(group="delivery"), "group 'delivery' does not match its folder 'gitops'"),
     ],
 )
@@ -120,18 +126,15 @@ def test_split_frontmatter_keeps_later_fences_in_the_body():
 
 
 def test_render_item_round_trips():
-    text = item_text(extra="ado: [1, 2]\nsessions:\n- id: s1\n  started: 2026-11-20\n")
+    text = item_text(extra="work: [1, 2]\n")
     item = parse_item(text, PATH)
     assert parse_item(render_item(item), PATH) == item
-    assert "ado: [1, 2]\n" in render_item(item)
+    assert "work: [1, 2]\n" in render_item(item)
 
 
-def test_session_ids_are_the_legacy_entries_then_the_linked_ones_each_once():
-    item = replace(
-        _item(extra="sessions:\n- id: s0\n  rc: r0\n  started: 2026-11-20\n- id: s1\n"),
-        linked=("s1", "s2"),
-    )
-    assert item.session_ids() == ["s0", "s1", "s2"]
+def test_session_ids_are_the_sessions_linked_to_the_item():
+    item = replace(_item(), linked=("s1", "s2"))
+    assert item.session_ids() == ["s1", "s2"]
 
 
 def test_session_ids_of_an_item_without_sessions_are_empty():
@@ -313,7 +316,7 @@ def test_find_item_sharing_a_slug_with_a_broken_file_is_ambiguous():
 
 
 def test_render_index_lists_open_items_per_group_and_counts_done(tmp_path):
-    write_item(tmp_path, "old", status="active", updated="2026-11-10", extra="ado: [1]\n")
+    write_item(tmp_path, "old", status="active", updated="2026-11-10", extra="work: [1]\n")
     write_item(tmp_path, "new", status="active", updated="2026-11-23", extra="prs: [5, 6]\n")
     write_item(tmp_path, "wait", status="waiting", updated="2026-11-24")
     write_item(
@@ -360,8 +363,8 @@ def test_render_item_writes_flat_lists_inline_mappings_as_blocks_keeps_key_order
             "title": "Zertifikate prüfen",
             "status": "active",
             "group": "gitops",
-            "ado": [2, 1],
-            "sessions": [{"id": "s1", "rc": "r", "started": dt.date(2026, 11, 24)}],
+            "work": [2, 1],
+            "notes": [{"id": "s1", "rc": "r", "started": dt.date(2026, 11, 24)}],
             "updated": dt.date(2026, 11, 24),
         },
         body="body\n",
@@ -371,8 +374,8 @@ def test_render_item_writes_flat_lists_inline_mappings_as_blocks_keeps_key_order
         "title: Zertifikate prüfen\n"
         "status: active\n"
         "group: gitops\n"
-        "ado: [2, 1]\n"
-        "sessions:\n"
+        "work: [2, 1]\n"
+        "notes:\n"
         "- id: s1\n"
         "  rc: r\n"
         "  started: 2026-11-24\n"
@@ -588,7 +591,7 @@ def test_render_index_says_what_blocks_an_open_item():
 
 
 def test_render_index_counts_linked_sessions():
-    item = replace(_at("a", extra="sessions:\n- id: s0\n"), linked=("s1", "s0"))
+    item = replace(_at("a"), linked=("s1", "s0"))
     row = [r for r in render_index([item], ["gitops"], TODAY).splitlines() if "a.md" in r]
     assert row == [
         "| active | [Kubelogin client](items/gitops/a.md) | – | – | 2 | – | 2026-11-24 |"
@@ -598,37 +601,3 @@ def test_render_index_counts_linked_sessions():
 def test_wip_items_lists_the_active_items_above_the_given_limit_only():
     two = [_item(), _item()]
     assert (wip_items(two, 1), wip_items(two, 2)) == (two, [])
-
-
-def test_with_work_key_renames_ado_in_place_and_keeps_everything_else():
-    item = parse_item(
-        item_text(extra="ado: [1, 'gh:o/r#2']\nprs: [3]\n"), Path("/w/items/gitops/x.md")
-    )
-    renamed = with_work_key(item)
-    assert list(renamed.meta) == ["title", "status", "group", "updated", "work", "prs"]
-    assert (renamed.meta["work"], renamed.body) == ([1, "gh:o/r#2"], item.body)
-
-
-def test_with_work_key_leaves_an_item_without_ado_as_it_is():
-    item = parse_item(item_text(extra="work: [1]\n"), Path("/w/items/gitops/x.md"))
-    assert with_work_key(item) == item
-
-
-@pytest.mark.parametrize(
-    ("before", "after", "count"),
-    [
-        ("a\nb\n", "a\nb\n", 0),
-        ("a\nb\n", "a\nc\n", 1),
-        ("a\nb\n", "a\nb\nc\n", 1),
-        ("a\nb\nc\n", "a\n", 2),
-        ("", "", 0),
-    ],
-)
-def test_changed_lines_counts_differing_lines_position_by_position(before, after, count):
-    assert changed_lines(before, after) == count
-
-
-def test_render_index_shows_work_items_under_the_old_ado_key_too(tmp_path):
-    write_item(tmp_path, "a", extra="ado: [7]\nprs: ['gh:o/r#2']\n")
-    text = render_index(load_items(tmp_path)[0], ["gitops"], TODAY)
-    assert "| [7](https://ado.example.com/DefaultCollection/_workitems/edit/7) | gh:o/r#2 |" in text

@@ -40,9 +40,10 @@ RULES = (
 HINT = ATTACH_HINT.format(cli="worklog", sid="s1") + "\n" + RULES
 
 
-def item(slug="kube", group="gitops", **kwargs):
+def item(slug="kube", group="gitops", linked=(), **kwargs):
     kwargs.setdefault("group", group)
-    return parse_item(item_text(**kwargs), WORKLOG / "items" / group / f"{slug}.md")
+    parsed = parse_item(item_text(**kwargs), WORKLOG / "items" / group / f"{slug}.md")
+    return replace(parsed, linked=tuple(linked))
 
 
 def context(event, items=(), rc=""):
@@ -119,7 +120,7 @@ def test_context_at_the_root_shows_needs_you_then_active_then_due_and_counts_the
             "attached",
             status="waiting",
             title="Attached",
-            extra="sessions:\n- id: s1\n  started: 2026-11-20\n",
+            linked=("s1",),
         ),
     ]
     assert context({"cwd": str(native("/src")), "session_id": "s1"}, items) == (
@@ -162,7 +163,7 @@ def test_context_at_the_root_lists_waiting_on_you_even_when_its_check_is_far_off
 def test_context_at_the_root_warns_once_above_the_wip_limit_counting_attached_items():
     items = [item(f"a{n}") for n in range(3)]
     quiet = context({"cwd": str(native("/src")), "session_id": "s1"}, items)
-    items.append(item("b", extra="sessions:\n- id: s1\n  started: 2026-11-20\n"))
+    items.append(item("b", linked=("s1",)))
     loud = context({"cwd": str(native("/src")), "session_id": "s1"}, items)
     warning = "WIP: 4 active items, limit 3; finish, park or set some waiting before starting more."
     assert ("WIP" in quiet, loud.splitlines().count(warning)) == (False, 1)
@@ -217,7 +218,8 @@ def test_attached_session_gets_its_item_shown_inline_and_no_attach_hint():
     attached = item(
         "kube",
         title="Kubelogin",
-        extra="ado: [101, 102]\nsessions:\n- id: s1\n  started: 2026-11-20\n",
+        extra="work: [101, 102]\n",
+        linked=("s1",),
         body="## Goal\n\nShip.\n\n## State & next steps\n\nPR open.\n\n## Decisions & gotchas\n",
     )
     other = item("other", title="Other", updated="2026-11-22")
@@ -238,7 +240,7 @@ def test_attached_session_gets_its_item_shown_inline_and_no_attach_hint():
 
 
 def test_an_open_item_line_names_its_work_items():
-    items = [item("kube", title="Kube", extra="ado: [7, 8]\n")]
+    items = [item("kube", title="Kube", extra="work: [7, 8]\n")]
     assert context({"cwd": str(native("/src/gitops")), "session_id": "s1"}, items).splitlines()[
         2:4
     ] == [
@@ -269,7 +271,7 @@ def test_the_attached_state_section_is_capped_at_forty_lines():
 def test_attached_item_of_another_group_is_still_listed_and_not_repeated_as_open():
     attached = item(
         "tool", group="tooling", title="Tooling",
-        extra="sessions:\n- id: s1\n  started: 2026-11-20\n",
+        linked=("s1",),
     )  # fmt: skip
     assert context({"cwd": str(native("/src/gitops")), "session_id": "s1"}, [attached]) == (
         "Worklog: session s1.\n"
@@ -287,7 +289,7 @@ def test_attached_item_of_another_group_is_still_listed_and_not_repeated_as_open
 def test_attached_done_item_is_listed_as_attached():
     attached = item(
         "fin", status="done", title="Finished",
-        extra="sessions:\n- id: s1\n  started: 2026-11-20\n",
+        linked=("s1",),
     )  # fmt: skip
     lines = context(
         {"cwd": str(native("/src/gitops")), "session_id": "s1"}, [attached]
@@ -315,7 +317,7 @@ def test_item_untouched_for_exactly_seven_days_is_not_stale_but_eight_is():
 def test_done_item_is_never_flagged_stale_when_attached():
     attached = item(
         "old", status="done", updated="2026-01-01", title="Old",
-        extra="sessions:\n- id: s1\n  started: 2026-01-01\n",
+        linked=("s1",),
     )  # fmt: skip
     assert "STALE" not in context(
         {"cwd": str(native("/src/gitops")), "session_id": "s1"}, [attached]
@@ -323,7 +325,7 @@ def test_done_item_is_never_flagged_stale_when_attached():
 
 
 def _attached(slug, sid="s1", group="gitops"):
-    return item(slug, group=group, extra=f"sessions:\n- id: {sid}\n  started: 2026-11-20\n")
+    return item(slug, group=group, linked=(sid,))
 
 
 @pytest.mark.parametrize("source", ["startup", "resume", "fork"])
@@ -385,7 +387,7 @@ def test_stop_does_not_apply_while_holding_outside_the_root_or_without_ids(event
 
 
 def test_stop_does_not_apply_to_an_attached_session_even_on_a_done_item():
-    attached = item("fin", status="done", extra="sessions:\n- id: s1\n  started: 2026-11-20\n")
+    attached = item("fin", status="done", linked=("s1",))
     assert applies(items=[item("other"), attached]) is False
 
 
@@ -410,14 +412,14 @@ def test_stop_action_attaches_to_the_one_item_whose_branch_the_session_worked_on
 
 
 def test_stop_action_attaches_to_the_one_item_whose_work_item_or_pr_the_session_created():
-    by_wi = item("wi", extra="ado: [117532]\n")
+    by_wi = item("wi", extra="work: [117532]\n")
     by_pr = item("pr", extra="prs: [19062]\n")
     assert action([item("other"), by_wi], created_work_items=[117532]) == (by_wi, "")
     assert action([item("other"), by_pr], created_pull_requests=[19062]) == (by_pr, "")
 
 
 def test_stop_action_never_attaches_on_mentions_and_suggests_the_item_instead():
-    match = item("kube", extra="ado: [117532]\nprs: [19062]\n")
+    match = item("kube", extra="work: [117532]\nprs: [19062]\n")
     assert action([match], work_items=[117532], pull_requests=[19062]) == (
         None,
         REMINDER + " Candidates (shared work items, PRs or branches): gitops/kube.",
@@ -454,7 +456,7 @@ def test_stop_action_holds_a_working_session_without_a_match_with_the_plain_remi
 
 
 def test_stop_action_lists_the_candidates_when_several_items_match():
-    items = [item("a", extra="prs: [19062]\n"), item("b", extra="ado: [117532]\n"), item("c")]
+    items = [item("a", extra="prs: [19062]\n"), item("b", extra="work: [117532]\n"), item("c")]
     assert action(items, work_items=[117532], pull_requests=[19062]) == (
         None,
         REMINDER + " Candidates (shared work items, PRs or branches): gitops/a, gitops/b.",
@@ -462,7 +464,7 @@ def test_stop_action_lists_the_candidates_when_several_items_match():
 
 
 def test_stop_action_lets_a_session_under_twenty_tool_calls_end():
-    two = [item("a", extra="ado: [1]\n"), item("b", extra="ado: [1]\n")]
+    two = [item("a", extra="work: [1]\n"), item("b", extra="work: [1]\n")]
     assert action(two, tool_uses=19, work_items=[1]) == (None, "")
     assert action([], tool_uses=19) == (None, "")
 
@@ -512,7 +514,7 @@ def test_stop_applies_under_any_configured_root_and_nowhere_else():
 
 
 def test_drift_candidates_cover_a_session_under_any_configured_root():
-    attached = item("kube", extra="repos: [app]\nsessions:\n- id: s1\n  started: 2026-11-20\n")
+    attached = item("kube", extra="repos: [app]\n", linked=("s1",))
     event = {"session_id": "s1", "cwd": str(native("/work/x"))}
     assert [
         drift_candidates(event, ROOTED, [attached], lambda ref: False),
