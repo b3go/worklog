@@ -10,7 +10,7 @@ context the next session needs.
 
 The data lives in its own git repository (default `~/worklog`) that is never
 pushed anywhere unless you add a remote yourself. Runs on Linux, macOS and
-Windows with Python 3.12 or later.
+Windows with Python 3.13 or later.
 
 ## What a session sees
 
