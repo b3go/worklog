@@ -45,6 +45,10 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
         python: ["3.12", "3.14"]
+        exclude:
+          # macOS runners are scarce; the newest Python covers that OS.
+          - os: macos-latest
+            python: "3.12"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -57,7 +61,7 @@ jobs:
           cache-dependency-glob: requirements-dev.txt
       - run: uv pip install -r requirements-dev.txt
       # The 100 % line and branch bar is fail_under in pyproject.toml.
-      - run: pytest --cov=worklog --cov-branch --continue-on-collection-errors
+      - run: pytest --cov=worklog --cov-branch
 
   commits:
     if: github.event_name == 'pull_request'
