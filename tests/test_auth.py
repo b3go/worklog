@@ -102,7 +102,8 @@ def test_basic_session_sends_the_token_as_basic_auth_that_no_redirect_carries():
 
 def test_basic_session_returns_an_http_error_as_its_status():
     error = urllib.error.HTTPError(URL, 404, "Not Found", {}, io.BytesIO(b'{"message": "no"}'))
-    response = BasicSession("secret", _Opener(error)).get(URL, {}, 5)
+    with error:  # closing it keeps the temp-file wrapper from warning when collected
+        response = BasicSession("secret", _Opener(error)).get(URL, {}, 5)
     assert (response.status_code, response.json()) == (404, {"message": "no"})
 
 
