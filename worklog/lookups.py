@@ -6,6 +6,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
+from .defaults import CLI
 from .digest import Finding
 from .items import OPEN_STATUSES, Item, waits_on_me, work_values
 from .refs import PR, WORK, Catalog, Ref, label, parse_value, ref_problem
@@ -104,9 +105,7 @@ def _finished_line(item: Item, refs: list[Ref], lookup: Lookup, catalog: Catalog
     if waits_on_me(item):
         return ""
     states = ", ".join(f"{label(r, WORK, catalog)} {lookup.work_items[r].raw_state}" for r in refs)
-    return (
-        f"{item.ref}: all work items finished ({states}); close it with `worklog close {item.ref}`"
-    )
+    return f"{item.ref}: all work items finished ({states}); close it with `{CLI} close {item.ref}`"
 
 
 def finished_item_findings(items: list[Item], lookup: Lookup, catalog: Catalog) -> list[str]:

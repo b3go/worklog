@@ -13,14 +13,13 @@ from collections.abc import Iterable
 from dataclasses import asdict, dataclass, field, fields, replace
 from pathlib import Path
 
-from .defaults import NO_TRACKER
+from .defaults import DEFAULT_BRANCHES, NO_TRACKER
 from .items import OPEN_STATUSES, Item, work_values
 from .refs import normalize, sort_values
 from .transcripts import SessionSummary
 
 LEDGER_FILE = Path(".state/ledger.jsonl")
 ONEOFF_FILE = Path(".state/oneoffs.jsonl")
-DEFAULT_BRANCHES = ("main", "master")
 COMPACT_SLACK = 50
 
 

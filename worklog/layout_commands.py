@@ -13,6 +13,7 @@ from collections.abc import Callable
 from functools import partial
 from typing import TYPE_CHECKING, TextIO
 
+from .defaults import DONE_DIR
 from .errors import WorklogError
 from .inventory import find_repos, project_groups, render_repos, render_sessions, repo_state
 from .layout import Layout
@@ -83,7 +84,7 @@ def cmd_rewrite_paths(env: Env, args: argparse.Namespace, out: TextIO) -> int:
     moves = _relative_moves(layout)
     files = sorted((env.claude_dir / "projects").glob("*/memory/*.md"))
     files += sorted(env.items_dir.glob("*/*.md"))
-    files += sorted(env.items_dir.glob("_done/*/*.md"))
+    files += sorted(env.items_dir.glob(f"{DONE_DIR}/*/*.md"))
     total = 0
     for path in files:
         text, count = rewrite_text_paths(

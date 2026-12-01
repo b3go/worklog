@@ -8,6 +8,7 @@ import datetime as dt
 import re
 from dataclasses import dataclass
 
+from .defaults import CLI
 from .items import (
     ITEM_REF,
     OWNERS,
@@ -83,7 +84,7 @@ def _scalar(key: str, raw: str) -> object:
     if key in DATE_KEYS:
         return _date(key, value)
     if key == "status" and value not in SETTABLE_STATUSES:
-        hint = "; close a finished item with `worklog close`" if value == "done" else ""
+        hint = f"; close a finished item with `{CLI} close`" if value == "done" else ""
         raise ItemError(f"status must be one of {list(SETTABLE_STATUSES)}{hint}")
     if key == "owner" and value not in OWNERS:
         raise ItemError(f"owner must be one of {list(OWNERS)}")

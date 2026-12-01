@@ -15,3 +15,8 @@ DEFAULT_DATA_DIR = Path("worklog")
 STANDARD_FINISHED_STATES = frozenset({"Done", "Closed", "Removed", "Resolved"})
 # What hook texts and findings tell an agent to run: the CLI on PATH.
 CLI = "worklog"
+# Where the items live in the data directory, and where closed ones are filed.
+ITEMS_DIR = "items"
+DONE_DIR = "_done"
+# Branches that are never an item's own work branch.
+DEFAULT_BRANCHES = ("main", "master")

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from .defaults import CLI
 from .items import (
     STATE_HEADING,
     Item,
@@ -59,7 +60,7 @@ def _state(item: Item, limit: int | None) -> list[str]:
         return [STATE_HEADING, "(empty)"]
     if limit is not None and len(lines) > limit:
         hidden = len(lines) - limit
-        lines = [*lines[:limit], f"… {hidden} more lines: `worklog show --full {item.ref}`"]
+        lines = [*lines[:limit], f"… {hidden} more lines: `{CLI} show --full {item.ref}`"]
     return [STATE_HEADING, *lines]
 
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime as dt
 from pathlib import Path
 
+from .defaults import CLI
 from .items import (
     OPEN_STATUSES,
     STATE_LINE_LIMIT,
@@ -22,7 +23,7 @@ from .transcripts import SessionSummary
 
 
 def _attention(item: Item, today: dt.date) -> str:
-    name = f"{item.group_dir}/{item.slug}"
+    name = item.ref
     marker = flag(item, today)
     if marker == "stale":
         return (
@@ -55,7 +56,7 @@ def wip_findings(items: list[Item], limit: int = WIP_LIMIT) -> list[str]:
     active = wip_items(items, limit)
     if not active:
         return []
-    names = ", ".join(f"{i.group_dir}/{i.slug}" for i in active)
+    names = ", ".join(i.ref for i in active)
     return [
         f"{len(active)} active items (limit {limit}): {names}; "
         "finish, park or set some waiting before starting more"
@@ -75,7 +76,7 @@ def long_state_findings(items: list[Item]) -> list[str]:
         count = state_lines(item)
         if item.status in OPEN_STATUSES and count > STATE_LINE_LIMIT:
             findings.append(
-                f"{item.group_dir}/{item.slug}: 'State & next steps' has {count} lines "
+                f"{item.ref}: 'State & next steps' has {count} lines "
                 f"(limit {STATE_LINE_LIMIT}); rewrite it as the current state, "
                 "the history is in git log"
             )
@@ -109,9 +110,9 @@ def unlinked_session_findings(
             shared = _overlap(item, session, catalog)
             if shared:
                 findings.append(
-                    f"{item.group_dir}/{item.slug}: session {session.session_id} "
+                    f"{item.ref}: session {session.session_id} "
                     f"({session.title or 'untitled'}) mentions {', '.join(shared)}; "
-                    f"attach it with `worklog attach {item.group_dir}/{item.slug} "
+                    f"attach it with `{CLI} attach {item.ref} "
                     f"--session {session.session_id}`"
                 )
     return findings
@@ -148,6 +149,6 @@ def forgotten_session_findings(
         findings.append(
             f"session {session.session_id} ({session.title or 'untitled'}) in "
             f"{session.cwds[0]}: {session.tool_uses} tool calls, on no item; attach it or "
-            f"`worklog oneoff --session {session.session_id}`"
+            f"`{CLI} oneoff --session {session.session_id}`"
         )
     return findings

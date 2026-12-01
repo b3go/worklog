@@ -46,8 +46,8 @@ from .config import (
     load_config,
     render_config,
 )
-from .datadir import ITEMS_DIR, DataDirError, data_dir_candidate, resolve_data_dir
-from .defaults import CLI
+from .datadir import DataDirError, data_dir_candidate, resolve_data_dir
+from .defaults import CLI, ITEMS_DIR
 from .digest import (
     Finding,
     counts_text,
@@ -246,7 +246,7 @@ class Env:
 
     @property
     def items_dir(self) -> Path:
-        return self.worklog_dir / "items"
+        return self.worklog_dir / ITEMS_DIR
 
     @property
     def digest_file(self) -> Path:
@@ -287,7 +287,7 @@ def _load(env: Env) -> tuple[list[Item], list]:
 
 def _known(items: list[Item], broken: list) -> set[str]:
     """``group/slug`` of every item, broken files included."""
-    return {i.ref for i in items} | {b.name for b in broken}
+    return {i.ref for i in items} | {b.ref for b in broken}
 
 
 def _warn_broken(broken: list, out: TextIO) -> None:
@@ -326,7 +326,7 @@ def cmd_precommit(env: Env, args: argparse.Namespace, out: TextIO) -> int:
     allow_multi = env.environ.get(ALLOW_MULTI_ENV) == "1"
     reasons = precommit_reasons(staged, errors, allow_multi)
     for reason in reasons:
-        print(f"worklog pre-commit: {reason}", file=out)
+        print(f"{CLI} pre-commit: {reason}", file=out)
     return 1 if reasons else 0
 
 
@@ -350,7 +350,7 @@ def _commit(env: Env, item: Item, message: str, kind: str, out: TextIO, paths: l
 
     A pathspec commit: whatever other sessions have staged stays out of it.
     """
-    header = f"{kind}({item.group_dir}/{item.slug}): {message}"
+    header = f"{kind}({item.ref}): {message}"
     if len(header) > HEADER_LIMIT:
         room = HEADER_LIMIT - len(header) + len(message)
         print(f"message too long: {room} characters fit for this item", file=out)
@@ -428,14 +428,14 @@ def cmd_oneoff(env: Env, args: argparse.Namespace, out: TextIO) -> int:
 def cmd_close(env: Env, args: argparse.Namespace, out: TextIO) -> int:
     """Mark an item done and file it under ``items/_done/<group>/``, then commit."""
     item = _load_target(env, args.item, out)[0]
-    name = f"{item.group_dir}/{item.slug}"
+    name = item.ref
     if item.closed:
         raise ItemError(f"{name} is already closed")
     src = env.worklog_dir / item_paths(item)[0]
     closed = close_item(item, env.today)
     dst = env.worklog_dir / item_paths(closed)[0]
     if dst.exists() or dst.with_suffix("").exists():
-        raise ItemError(f"{name} already exists under items/_done")
+        raise ItemError(f"{name} already exists under {ITEMS_DIR}/{DONE_DIR}")
     for line in close_checklist(item):
         print(line, file=out)
     old = tuple(p for p in item_paths(item) if (env.worklog_dir / p).exists())
@@ -530,7 +530,7 @@ def cmd_digest(env: Env, args: argparse.Namespace, out: TextIO) -> int:
     except (OSError, WorklogError) as exc:
         findings = [Finding("check failed", f"local check failed: {exc}")]
     findings += _tracker_findings(env, items, tolerant=True)
-    names = [f"{i.group_dir}/{i.slug}" for i in items]
+    names = [i.ref for i in items]
     env.digest_file.parent.mkdir(exist_ok=True)
     now = env.now()
     env.write_file(env.digest_file, render_digest(now, findings, names))
@@ -1135,7 +1135,7 @@ def data_dir_failure(argv: list[str], message: str, stdout: TextIO, stderr: Text
         json.dump(hook_output(f"Worklog hook failed: {message}.", ""), stdout)
         return 0
     if argv[:1] == ["stop"]:
-        print(f"worklog: {message}", file=stderr)
+        print(f"{CLI}: {message}", file=stderr)
         return 0
     print(f"error: {message}", file=stderr)
     return 2

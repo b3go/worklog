@@ -5,11 +5,13 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping, Sequence
 
-ITEMS_DIR = "items/"
+from .defaults import CLI, DONE_DIR, ITEMS_DIR
+
+ITEMS_PREFIX = f"{ITEMS_DIR}/"
 SESSIONS_PATH = "sessions.tsv"
-ITEM_FILE = re.compile(r"items/(?:_done/)?([^/]+)/([^/]+)\.md")
-ITEM_FOLDER = re.compile(r"items/(?:_done/)?([^/]+)/([^/]+)/.+")
-DONE_GROUP = "_done"
+_ANY_ITEM = rf"{ITEMS_DIR}/(?:{DONE_DIR}/)?([^/]+)/([^/]+)"
+ITEM_FILE = re.compile(rf"{_ANY_ITEM}\.md")
+ITEM_FOLDER = re.compile(rf"{_ANY_ITEM}/.+")
 SHOWN = 5
 
 
@@ -19,7 +21,7 @@ def item_of(path: str) -> tuple[str, str] | None:
     ``items/_done/<g>/<s>`` is the same item as ``items/<g>/<s>``, so closing
     an item is one item in one commit."""
     match = ITEM_FILE.fullmatch(path) or ITEM_FOLDER.fullmatch(path)
-    if not match or match[1] == DONE_GROUP:
+    if not match or match[1] == DONE_DIR:
         return None
     return match[1], match[2]
 
@@ -34,7 +36,7 @@ def _listed(paths: Sequence[str]) -> str:
 
 
 def _data(path: str) -> bool:
-    return path.startswith(ITEMS_DIR) or path == SESSIONS_PATH
+    return path.startswith(ITEMS_PREFIX) or path == SESSIONS_PATH
 
 
 def precommit_reasons(
@@ -47,12 +49,13 @@ def precommit_reasons(
     go alone or with one item, never with code or docs.
     """
     reasons = []
-    in_items = [p for p in staged if p.startswith(ITEMS_DIR)]
+    in_items = [p for p in staged if p.startswith(ITEMS_PREFIX)]
     outside = [p for p in staged if not _data(p)]
     if len(outside) < len(staged) and outside:
         reasons.append(
-            f"items/ or {SESSIONS_PATH} is mixed with other paths; commit items on their own "
-            f"(worklog commit <item> ...) and code or docs separately: {_listed(outside)}"
+            f"{ITEMS_PREFIX} or {SESSIONS_PATH} is mixed with other paths; "
+            "commit items on their own "
+            f"({CLI} commit <item> ...) and code or docs separately: {_listed(outside)}"
         )
     stray = [p for p in in_items if item_of(p) is None]
     if stray:
