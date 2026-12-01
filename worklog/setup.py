@@ -7,6 +7,7 @@ import json
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from enum import StrEnum
 from pathlib import Path
 
 from .defaults import CLI
@@ -22,14 +23,27 @@ PRE_COMMIT_HOOK = (
 )
 # The hook events the Claude Code settings must wire, and the command each runs.
 CLAUDE_HOOKS = {"SessionStart": f"{CLI} session-start", "Stop": f"{CLI} stop"}
-OK, WARNING, ERROR = "ok", "warning", "error"
+
+
+class Level(StrEnum):
+    OK = "ok"
+    WARNING = "warning"
+    ERROR = "error"
+
+
+class HookKind(StrEnum):
+    """What a data directory's pre-commit hook is."""
+
+    MISSING = "missing"
+    OURS = "ours"  # it runs the commit guard
+    FOREIGN = "foreign"
 
 
 @dataclass(frozen=True)
 class Check:
-    """One line of ``doctor``: ``level`` is ``ok``, ``warning`` or ``error``."""
+    """One line of ``doctor``."""
 
-    level: str
+    level: Level
     text: str
 
     def line(self) -> str:
@@ -47,11 +61,11 @@ def gitignore_text(current: str) -> str | None:
     return base + "".join(f"{line}\n" for line in missing)
 
 
-def hook_kind(text: str | None) -> str:
-    """``missing``, ``ours`` (it runs the commit guard) or ``foreign``."""
+def hook_kind(text: str | None) -> HookKind:
+    """What the hook with ``text`` is; ``None``: there is none."""
     if text is None:
-        return "missing"
-    return "ours" if HOOK_COMMAND in text else "foreign"
+        return HookKind.MISSING
+    return HookKind.OURS if HOOK_COMMAND in text else HookKind.FOREIGN
 
 
 def _toml_path(path: Path, home: Path) -> str:
@@ -203,7 +217,7 @@ def plugin_folder_problems(missing: Sequence[tuple[str, Path | None]]) -> list[C
     """A warning per enabled plugin whose install folder is gone or unrecorded."""
     return [
         Check(
-            WARNING,
+            Level.WARNING,
             f"plugin folder missing: hooks will not run: {plugin_id} "
             + (f"at {path}" if path else "has no install path"),
         )
@@ -236,14 +250,14 @@ def claude_hook_checks(
             f"the worklog runs twice on {', '.join(twice)}: {settings} and plugin "
             f"{', '.join(owners)} both wire it; remove the entries from {settings}"
         )
-        checks.append(Check(WARNING, text))
+        checks.append(Check(Level.WARNING, text))
     if missing:
         text = f"{settings} does not run the worklog on {', '.join(missing)}; add:\n"
-        checks.append(Check(WARNING, text + claude_hooks_snippet(missing)))
+        checks.append(Check(Level.WARNING, text + claude_hooks_snippet(missing)))
     if len(checks) == problems:
         sources = [f"in {settings}"] if in_settings else []
         sources += [f"by plugin {p}" for p, events in plugins.items() if events]
-        checks.append(Check(OK, f"Claude Code hooks wired {' and '.join(sources)}"))
+        checks.append(Check(Level.OK, f"Claude Code hooks wired {' and '.join(sources)}"))
     return checks
 
 
@@ -265,15 +279,17 @@ def tracker_checks(
     checks = []
     for name, found in problems.items():
         if found:
-            checks += [Check(ERROR, problem) for problem in found]
+            checks += [Check(Level.ERROR, problem) for problem in found]
         elif name not in online:
-            checks.append(Check(OK, f"tracker {name}: login prerequisites present (not tried)"))
+            checks.append(
+                Check(Level.OK, f"tracker {name}: login prerequisites present (not tried)")
+            )
         else:
             worked, said = online[name]
-            checks.append(Check(OK if worked else ERROR, f"tracker {name}: {said}"))
+            checks.append(Check(Level.OK if worked else Level.ERROR, f"tracker {name}: {said}"))
     return checks
 
 
 def exit_code(checks: list[Check]) -> int:
     """2 when any check is an error, else 0; warnings never fail."""
-    return 2 if any(c.level == ERROR for c in checks) else 0
+    return 2 if any(c.level is Level.ERROR for c in checks) else 0

@@ -8,17 +8,13 @@ from dataclasses import dataclass
 
 from ..refs import Ref
 from .base import (
-    ABANDONED,
-    DRAFT,
-    FINISHED,
-    MERGED,
-    OPEN,
-    REMOVED,
     TIMEOUT_SECONDS,
     HttpSession,
+    PrState,
     PullRequest,
     TrackerError,
     WorkItem,
+    WorkState,
     json_object,
 )
 
@@ -31,7 +27,7 @@ CONNECTION_PATH = "/_apis/connectionData"
 BATCH = 200
 FIELDS = ("System.State", "System.Title")
 REMOVED_STATE = "Removed"
-PR_STATES = {"completed": MERGED, "abandoned": ABANDONED}
+PR_STATES = {"completed": PrState.MERGED, "abandoned": PrState.ABANDONED}
 
 
 def _batches(ids: list[int]) -> Iterable[list[int]]:
@@ -53,9 +49,9 @@ class AzureDevOps:
         fields = value.get("fields", {})
         raw = str(fields.get("System.State", ""))
         if raw == REMOVED_STATE:
-            state = REMOVED
+            state = WorkState.REMOVED
         else:
-            state = FINISHED if raw in self.finished_states else OPEN
+            state = WorkState.FINISHED if raw in self.finished_states else WorkState.OPEN
         ref = Ref(self.name, int(value["id"]))
         return WorkItem(ref, state, raw, str(fields.get("System.Title", "")))
 
@@ -82,7 +78,7 @@ class AzureDevOps:
     def _pull_request(self, ref: Ref, payload: dict) -> PullRequest:
         status = payload.get("status")
         if status == "active":
-            state = DRAFT if payload.get("isDraft") is True else OPEN
+            state = PrState.DRAFT if payload.get("isDraft") is True else PrState.OPEN
         elif status in PR_STATES:
             state = PR_STATES[status]
         else:

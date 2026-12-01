@@ -10,6 +10,7 @@ from __future__ import annotations
 import datetime as dt
 from collections.abc import Callable
 from dataclasses import dataclass
+from enum import StrEnum
 from pathlib import Path
 
 from .defaults import CLI
@@ -17,8 +18,6 @@ from .items import Item
 from .layout import Layout
 from .ledger import LedgerRecord
 
-DRIFT_FRESH = "fresh"
-DRIFT_DRIFT = "drift"
 HOLD_TEMPLATE = (
     "Worklog: {ref}: {what} since the snapshot ({date}); "
     f"rewrite State & next steps and `{CLI} commit {{ref}}`."
@@ -37,11 +36,17 @@ class BranchFacts:
     dirty: bool
 
 
+class DriftStatus(StrEnum):
+    FRESH = "fresh"
+    DRIFT = "drift"
+
+
 @dataclass(frozen=True)
 class Drift:
-    """``fresh`` or ``drift``; ``entries`` are the branches with new commits."""
+    """Whether an item's snapshot drifted; ``entries`` are the branches with
+    new commits."""
 
-    status: str
+    status: DriftStatus
     since: dt.date
     entries: tuple[BranchFacts, ...] = ()
 
@@ -72,7 +77,7 @@ def item_drift(item: Item, facts_for: FactsFor) -> Drift:
         facts = facts_for(entry, item.updated)
         if facts is not None and facts.stamps:
             entries.append(facts)
-    status = DRIFT_DRIFT if entries else DRIFT_FRESH
+    status = DriftStatus.DRIFT if entries else DriftStatus.FRESH
     return Drift(status, item.updated, tuple(entries))
 
 

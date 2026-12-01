@@ -20,11 +20,10 @@ from .hook_errors import HOOK_ERRORS_FILE, last_hook_error
 from .layout import LayoutError
 from .sessions import SESSIONS_FILE
 from .setup import (
-    ERROR,
-    OK,
     PRE_COMMIT_HOOK,
-    WARNING,
     Check,
+    HookKind,
+    Level,
     claude_hook_checks,
     enabled_plugin_paths,
     exit_code,
@@ -65,13 +64,13 @@ def _install_hook(env: Env, git: GitRunner, data: Path, out: TextIO) -> None:
         return
     hook = hooks / "pre-commit"
     kind = hook_kind(read_optional(hook))
-    if kind == "foreign":
+    if kind is HookKind.FOREIGN:
         print(f"warning: {hook} does not run `{CLI} precommit`; left alone", file=out)
         return
     hooks.mkdir(parents=True, exist_ok=True)
     env.write_file(hook, PRE_COMMIT_HOOK)
     hook.chmod(0o755)
-    verb = "wrote" if kind == "missing" else "refreshed"
+    verb = "wrote" if kind is HookKind.MISSING else "refreshed"
     print(f"{verb} the commit guard {hook}", file=out)
 
 
@@ -118,53 +117,53 @@ def cmd_init(env: Env, args: argparse.Namespace, out: TextIO) -> int:
 
 
 def _version_checks(env: Env) -> list[Check]:
-    checks = [Check(OK, f"{CLI} {cli_version()}")]
+    checks = [Check(Level.OK, f"{CLI} {cli_version()}")]
     if env.which(CLI) is None:
         text = f"`{CLI}` is not on PATH; the hooks and the commit guard call it by name"
-        checks.append(Check(WARNING, text))
+        checks.append(Check(Level.WARNING, text))
     return checks
 
 
 def _config_checks(env: Env) -> list[Check]:
     if env.config_problem:
-        return [Check(ERROR, env.config_problem)]
+        return [Check(Level.ERROR, env.config_problem)]
     if not env.config.from_file:
         where = f" at {env.config.path}" if env.config.path else ""
-        return [Check(OK, f"no config file{where}; built-in defaults")]
-    return [Check(OK, f"config {env.config.path}")]
+        return [Check(Level.OK, f"no config file{where}; built-in defaults")]
+    return [Check(Level.OK, f"config {env.config.path}")]
 
 
 def _data_checks(env: Env) -> list[Check]:
     data = env.worklog_dir
     if not (data / ITEMS_DIR).is_dir():
-        return [Check(ERROR, f"{data} has no {ITEMS_DIR}/ folder; run `{CLI} init`")]
-    checks = [Check(OK, f"data dir {data}")]
+        return [Check(Level.ERROR, f"{data} has no {ITEMS_DIR}/ folder; run `{CLI} init`")]
+    checks = [Check(Level.OK, f"data dir {data}")]
     try:
         hooks = _hooks_dir(env.git(), data)
     except GitError:
-        return [*checks, Check(ERROR, f"{data} is not a git repository; run `{CLI} init`")]
+        return [*checks, Check(Level.ERROR, f"{data} is not a git repository; run `{CLI} init`")]
     hook = hooks / "pre-commit"
-    if hook_kind(read_optional(hook)) == "ours":
-        return [*checks, Check(OK, f"commit guard {hook}")]
+    if hook_kind(read_optional(hook)) is HookKind.OURS:
+        return [*checks, Check(Level.OK, f"commit guard {hook}")]
     text = f"{hook} does not run `{CLI} precommit`; run `{CLI} init` or add it"
-    return [*checks, Check(WARNING, text)]
+    return [*checks, Check(Level.WARNING, text)]
 
 
 def _hook_error_checks(env: Env) -> list[Check]:
     """A warning with the newest line of ``.state/hook-errors.log``, if any."""
     path = env.worklog_dir / HOOK_ERRORS_FILE
     last = last_hook_error(read_lines(path))
-    return [Check(WARNING, f"last Stop hook error: {last} ({path})")] if last else []
+    return [Check(Level.WARNING, f"last Stop hook error: {last} ({path})")] if last else []
 
 
 def _layout_checks(env: Env) -> list[Check]:
     try:
         layout = env.layout()
     except LayoutError as exc:
-        return [Check(ERROR, f"layout file: {exc}")]
+        return [Check(Level.ERROR, f"layout file: {exc}")]
     groups = ", ".join(layout.groups) or "none listed"
     roots = ", ".join(str(r) for r in layout.session_roots)
-    return [Check(OK, f"roots {roots}; groups: {groups}")]
+    return [Check(Level.OK, f"roots {roots}; groups: {groups}")]
 
 
 def _ping(env: Env, tracker: Tracker) -> tuple[bool, str]:
