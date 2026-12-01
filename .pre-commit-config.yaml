@@ -1,0 +1,28 @@
+# The same checks CI runs. Every hook is local and runs the tool `uv.lock`
+# pins, so the hooks and CI cannot disagree about a version.
+#   uv run pre-commit install    (installs the pre-commit and commit-msg hooks)
+default_install_hook_types: [pre-commit, commit-msg]
+repos:
+  - repo: local
+    hooks:
+      - id: ruff-check
+        name: ruff check
+        entry: uv run --locked ruff check --fix
+        language: system
+        types: [python]
+      - id: ruff-format
+        name: ruff format
+        entry: uv run --locked ruff format
+        language: system
+        types: [python]
+      - id: mypy
+        name: mypy --strict
+        entry: uv run --locked mypy
+        language: system
+        types: [python]
+        pass_filenames: false
+      - id: commit-message
+        name: conventional commit header
+        entry: .github/scripts/check-commits.sh
+        language: script
+        stages: [commit-msg]
