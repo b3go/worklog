@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import datetime as dt
 import importlib
 import io
@@ -79,6 +80,14 @@ from .hook import (
     stop_applies,
     stop_notice,
     stop_output,
+)
+from .hook_errors import (
+    HOOK_ERRORS_FILE,
+    HOOK_ERRORS_SEEN,
+    hook_error_line,
+    last_hook_error,
+    trimmed_log,
+    unseen_hook_error,
 )
 from .items import (
     DONE_DIR,
@@ -610,6 +619,19 @@ def _stale_snapshot_lines(env: Env, items: list[Item], sid: str) -> str:
     return "".join(lines)
 
 
+def _hook_error_notice(env: Env) -> str:
+    """``"\nWorklog: last Stop hook error: <line>"`` once per new error in
+    ``.state/hook-errors.log``, else ``""``."""
+    lines = read_lines(env.worklog_dir / HOOK_ERRORS_FILE)
+    seen_file = env.worklog_dir / HOOK_ERRORS_SEEN
+    fresh = unseen_hook_error(lines, _read_state(seen_file))
+    if not fresh:
+        return ""
+    with contextlib.suppress(OSError):
+        env.write_file(seen_file, fresh + "\n")
+    return f"\nWorklog: last Stop hook error: {fresh}"
+
+
 def cmd_session_start(env: Env, stdin: TextIO, out: TextIO) -> int:
     """Hook entry point; never blocks a session, reports its own failure."""
     try:
@@ -635,6 +657,8 @@ def cmd_session_start(env: Env, stdin: TextIO, out: TextIO) -> int:
         hint = _digest_hint(env, items, sid)
         if context and hint:
             context += "\n" + hint
+        if context:
+            context += _hook_error_notice(env)
     except (OSError, WorklogError) as exc:
         context = f"Worklog hook failed: {exc}. Fix {env.worklog_dir} before relying on it."
         title = ""
@@ -721,41 +745,60 @@ def _drift_hold(env: Env, event: dict, sid: str, items: list[Item]) -> str:
     return " ".join(reason for _, reason in held)
 
 
+def _record_stop_error(env: Env, exc: BaseException) -> None:
+    """Add the error to ``.state/hook-errors.log``; a log that cannot be
+    written is dropped, the turn must end either way."""
+    path = env.worklog_dir / HOOK_ERRORS_FILE
+    entry = hook_error_line(env.now(), exc)
+    with contextlib.suppress(OSError):
+        trimmed = trimmed_log(read_lines(path), entry)
+        if trimmed is None:
+            append_text(path, entry + "\n")
+        else:
+            env.write_file(path, trimmed)
+
+
 def cmd_stop(env: Env, stdin: TextIO, out: TextIO) -> int:
     """Stop hook: keep the session's ledger record, attach it to its one
     matching item, or once hold an unattached working session to attach it.
 
-    Never fails the turn: any error lets it end silently. Without ``[stop]
-    hold`` in the config it never holds a turn, but keeps the ledger and
-    still auto-attaches.
+    Never fails the turn: an error lets it end and is recorded in
+    ``.state/hook-errors.log``, which SessionStart and ``doctor`` report.
+    Without ``[stop] hold`` in the config it never holds a turn, but keeps
+    the ledger and still auto-attaches.
     """
     try:
-        event = _hook_event(stdin)
-        sid = event.get("session_id")
-        if not isinstance(sid, str) or not SESSION_ID.fullmatch(sid):
-            return 0
-        items, broken = _load(env)
-        hold = env.config.hold
-        if not stop_applies(event, env.layout(), items, effective_oneoffs(_oneoffs(env), items)):
-            reason = _drift_hold(env, event, sid, items) if hold else ""
-            if reason:
-                json.dump(stop_output(reason), out)
-            return 0
-        record = _update_ledger(env, sid, event)
-        target, reason = stop_action(record, items, env.config.default_tracker)
-        if target is not None:
-            json.dump(stop_notice(_auto_attach(env, target, sid)), out)
-            return 0
-        marker = _stop_marker(env, sid)
-        if hold and reason and not marker.exists():
-            if broken:
-                reason += " " + broken_warning(broken)
-            marker.parent.mkdir(parents=True, exist_ok=True)
-            marker.touch()
-            json.dump(stop_output(reason), out)
-    except (OSError, WorklogError):
-        return 0
+        _stop(env, stdin, out)
+    except (OSError, WorklogError) as exc:
+        _record_stop_error(env, exc)
     return 0
+
+
+def _stop(env: Env, stdin: TextIO, out: TextIO) -> None:
+    """The Stop hook's work; its errors are ``cmd_stop``'s to record."""
+    event = _hook_event(stdin)
+    sid = event.get("session_id")
+    if not isinstance(sid, str) or not SESSION_ID.fullmatch(sid):
+        return
+    items, broken = _load(env)
+    hold = env.config.hold
+    if not stop_applies(event, env.layout(), items, effective_oneoffs(_oneoffs(env), items)):
+        reason = _drift_hold(env, event, sid, items) if hold else ""
+        if reason:
+            json.dump(stop_output(reason), out)
+        return
+    record = _update_ledger(env, sid, event)
+    target, reason = stop_action(record, items, env.config.default_tracker)
+    if target is not None:
+        json.dump(stop_notice(_auto_attach(env, target, sid)), out)
+        return
+    marker = _stop_marker(env, sid)
+    if hold and reason and not marker.exists():
+        if broken:
+            reason += " " + broken_warning(broken)
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.touch()
+        json.dump(stop_output(reason), out)
 
 
 NEW_SCALARS = ("status", "waiting_on", "next_check", "owner", "revisit")
@@ -987,6 +1030,13 @@ def _data_checks(env: Env) -> list[Check]:
     return [*checks, Check(WARNING, text)]
 
 
+def _hook_error_checks(env: Env) -> list[Check]:
+    """A warning with the newest line of ``.state/hook-errors.log``, if any."""
+    path = env.worklog_dir / HOOK_ERRORS_FILE
+    last = last_hook_error(read_lines(path))
+    return [Check(WARNING, f"last Stop hook error: {last} ({path})")] if last else []
+
+
 def _layout_checks(env: Env) -> list[Check]:
     try:
         layout = env.layout()
@@ -1040,6 +1090,7 @@ def _plugin_hook_events(root: Path) -> set[str]:
 def cmd_doctor(env: Env, args: argparse.Namespace, out: TextIO) -> int:
     """Check the setup; trackers are only logged in to with ``--online``."""
     checks = [*_version_checks(env), *_config_checks(env), *_data_checks(env)]
+    checks += _hook_error_checks(env)
     if not env.config_problem:
         checks += [*_layout_checks(env), *_tracker_checks(env, args.online)]
     checks += _claude_checks(env)

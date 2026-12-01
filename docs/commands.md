@@ -56,11 +56,12 @@ again at any time:
 `worklog doctor [--online]` prints one `ok`, `warning` or `error` line per
 check and exits 2 on any error: the CLI version and whether `worklog` is on
 `PATH`; whether the config file loads; whether the data directory has
-`items/`, is a git repo and runs the commit guard; the roots and groups (or
-the layout file); for each tracker, what keeps its login from working,
-found without a network call (see `config --check`); and whether
-Claude Code runs `worklog session-start` on SessionStart and `worklog
-stop` on Stop, printing the `settings.json` entries to add when not.
+`items/`, is a git repo and runs the commit guard; the newest Stop hook error
+in `.state/hook-errors.log`, if there is one (a warning); the roots and groups
+(or the layout file); for each tracker, what keeps its login from working,
+found without a network call (see `config --check`); and whether Claude Code
+runs `worklog session-start` on SessionStart and `worklog stop` on Stop,
+printing the `settings.json` entries to add when not.
 `--online` also logs in to each tracker whose prerequisites are there and
 names the user it is logged in as (Azure DevOps `_apis/connectionData`,
 GitHub `/user`).

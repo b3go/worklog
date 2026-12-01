@@ -213,6 +213,19 @@ def test_doctor_of_a_working_setup_reports_every_check_ok(fresh, monkeypatch):
 
 
 @NEEDS_GIT
+def test_doctor_warns_with_the_last_stop_hook_error_and_still_exits_0(fresh, monkeypatch):
+    env = _doctor_env(fresh, monkeypatch)
+    log = env.worklog_dir / ".state" / "hook-errors.log"
+    log.parent.mkdir()
+    log.write_text("2026-11-23 08:00:00 OSError: old\n2026-11-24 10:30:05 OSError: disk full\n")
+    code, out = run(env, "doctor")
+    ok = _doctor_ok(env)
+    warning = f"warning: last Stop hook error: 2026-11-24 10:30:05 OSError: disk full ({log})"
+    expected = [*ok[:4], warning, *ok[4:]]
+    assert (code, out.splitlines()) == (0, expected)
+
+
+@NEEDS_GIT
 def test_doctor_warns_about_a_cli_off_path_and_unwired_claude_hooks(fresh, monkeypatch):
     env = _doctor_env(fresh, monkeypatch, settings=None)
     env.which = lambda name: None
