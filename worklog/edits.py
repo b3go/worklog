@@ -1,6 +1,10 @@
 """Frontmatter changes for ``worklog new`` and ``worklog set``: parse
 ``key=value``, ``key+=value`` and ``key-=value``, apply them and validate the
-result. The body is never touched."""
+result. The body is never touched.
+
+The assignments edit the frontmatter as its YAML mapping, since they work on
+keys (``key=`` removes one); ``finish`` parses the result into the typed
+``Frontmatter`` once."""
 
 from __future__ import annotations
 
@@ -9,15 +13,18 @@ import re
 from dataclasses import dataclass
 
 from .defaults import CLI
-from .items import (
+from .frontmatter import (
     ITEM_REF,
-    OWNERS,
+    KEY_ORDER,
     WAITING_KEYS,
     WORK_KEY,
-    Item,
+    Frontmatter,
     ItemError,
-    validate,
+    Owner,
+    Status,
+    parse_frontmatter,
 )
+from .items import Item
 from .refs import NO_CATALOG, PR, WORK, Catalog, RefError, normalize, parse_input, stored
 
 TEXT_KEYS = ("title", "waiting_on")
@@ -25,22 +32,8 @@ DATE_KEYS = ("next_check", "revisit")
 REF_KINDS = {WORK_KEY: WORK, "prs": PR}
 LIST_KEYS = (WORK_KEY, "prs", "repos", "blocked_by")
 SETTABLE = ("title", "status", "waiting_on", "next_check", "owner", "revisit", *LIST_KEYS)
-SETTABLE_STATUSES = ("active", "waiting", "parked")
-REQUIRED_FOR_STATUS = {"waiting": WAITING_KEYS, "parked": ("revisit",)}
-KEY_ORDER = (
-    "title",
-    "status",
-    "group",
-    "waiting_on",
-    "next_check",
-    "owner",
-    "revisit",
-    WORK_KEY,
-    "repos",
-    "prs",
-    "blocked_by",
-    "updated",
-)
+SETTABLE_STATUSES = (Status.ACTIVE, Status.WAITING, Status.PARKED)
+REQUIRED_FOR_STATUS = {Status.WAITING: WAITING_KEYS, Status.PARKED: ("revisit",)}
 SLUG = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 TEMPLATE = "## Goal\n\n## State & next steps\n\n## Decisions & gotchas\n"
 _ASSIGNMENT = re.compile(r"([a-z_]+)(\+=|-=|=)(.*)", re.DOTALL)
@@ -85,9 +78,9 @@ def _scalar(key: str, raw: str) -> object:
         return _date(key, value)
     if key == "status" and value not in SETTABLE_STATUSES:
         hint = f"; close a finished item with `{CLI} close`" if value == "done" else ""
-        raise ItemError(f"status must be one of {list(SETTABLE_STATUSES)}{hint}")
-    if key == "owner" and value not in OWNERS:
-        raise ItemError(f"owner must be one of {list(OWNERS)}")
+        raise ItemError(f"status must be one of {[s.value for s in SETTABLE_STATUSES]}{hint}")
+    if key == "owner" and value not in tuple(Owner):
+        raise ItemError(f"owner must be one of {[o.value for o in Owner]}")
     return value
 
 
@@ -170,28 +163,28 @@ def apply_assignments(
     return result
 
 
-def _require_status_keys(meta: dict, where: str) -> None:
-    missing = [k for k in REQUIRED_FOR_STATUS.get(meta["status"], ()) if k not in meta]
+def _require_status_keys(front: Frontmatter, where: str) -> None:
+    needed = REQUIRED_FOR_STATUS.get(front.status, ())
+    missing = [k for k in needed if k not in front.keys]
     if missing:
-        raise ItemError(f"{where}: a {meta['status']} item needs {', '.join(missing)}")
+        raise ItemError(f"{where}: a {front.status} item needs {', '.join(missing)}")
 
 
-def check_blockers(meta: dict, ref: str, known: set[str]) -> None:
+def check_blockers(front: Frontmatter, ref: str, known: set[str]) -> None:
     """Refuse ``blocked_by`` refs naming the item itself or no known item."""
-    for blocker in meta.get("blocked_by", []):
+    for blocker in front.blocked_by:
         if blocker == ref:
             raise ItemError(f"{ref} cannot be blocked by itself")
         if blocker not in known:
             raise ItemError(f"blocked_by: no item named {blocker!r}")
 
 
-def finish(meta: dict, today: dt.date, where: str) -> dict:
+def finish(meta: dict, today: dt.date, where: str) -> Frontmatter:
     """``meta`` updated today, in the usual key order, validated: a waiting
     item needs ``waiting_on`` and ``next_check``, a parked one ``revisit``."""
-    result = _ordered({**meta, "updated": today})
-    validate(result, where)
-    _require_status_keys(result, where)
-    return result
+    front = parse_frontmatter(_ordered({**meta, "updated": today}), where)
+    _require_status_keys(front, where)
+    return front
 
 
 def new_item(
@@ -207,6 +200,6 @@ def new_item(
     if not ITEM_REF.fullmatch(ref) or not SLUG.fullmatch(ref.split("/")[1]):
         raise ItemError(f"not group/slug with a lower-case, dash-separated slug: {ref!r}")
     group, slug = ref.split("/")
-    meta = {"status": "active", "group": group}
+    meta = {"status": Status.ACTIVE.value, "group": group}
     meta = apply_assignments(meta, [parse_assignment(f"title={title}"), *assignments], catalog)
-    return Item(slug=slug, group_dir=group, meta=finish(meta, today, where), body=TEMPLATE)
+    return Item(slug=slug, group_dir=group, front=finish(meta, today, where), body=TEMPLATE)

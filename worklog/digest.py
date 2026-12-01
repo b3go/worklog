@@ -232,7 +232,7 @@ def still_applies(
         return False
     if not finding.pr:
         return True
-    listed = {parse_value(v, default).text() for v in item.meta.get("prs", [])}
+    listed = {parse_value(v, default).text() for v in item.front.prs}
     return parse_value(finding.pr, default).text() in listed
 
 

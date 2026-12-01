@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from pathlib import Path
 
 from .defaults import CLI
+from .frontmatter import RefValue, Status
 from .items import (
     STATE_HEADING,
     Item,
@@ -12,7 +14,6 @@ from .items import (
     section,
     waiting_text,
     waits_on_me,
-    work_values,
 )
 from .refs import NO_CATALOG, PR, WORK, Catalog, label, link, parse_value
 
@@ -22,15 +23,17 @@ SHOW_STATE_LIMIT = 40
 def status_line(item: Item) -> str:
     """``Status: …`` with what a waiting or parked item waits for."""
     status = item.status
-    if status == "waiting":
+    revisit = item.front.revisit
+    text: str = status
+    if status is Status.WAITING:
         owner = "you" if waits_on_me(item) else "external"
-        status = f"waiting on {waiting_text(item)}, owner {owner}"
-    elif status == "parked" and "revisit" in item.meta:
-        status = f"parked (revisit {item.meta['revisit'].isoformat()})"
-    return f"Status: {status} · updated {item.updated.isoformat()}"
+        text = f"waiting on {waiting_text(item)}, owner {owner}"
+    elif status is Status.PARKED and revisit:
+        text = f"parked (revisit {revisit.isoformat()})"
+    return f"Status: {text} · updated {item.updated.isoformat()}"
 
 
-def refs_text(values: list, kind: str, catalog: Catalog, links: bool = True) -> str:
+def refs_text(values: Iterable[RefValue], kind: str, catalog: Catalog, links: bool = True) -> str:
     """Stored refs as plain text, each label followed by its URL if it has one
     and ``links`` is set."""
     parts = []
@@ -45,9 +48,9 @@ def _ids_line(item: Item, catalog: Catalog) -> str:
     parts = [
         f"{name} {text}"
         for name, text in (
-            ("Work", refs_text(work_values(item.meta), WORK, catalog)),
-            ("PRs", refs_text(item.meta.get("prs", []), PR, catalog)),
-            ("Repos", ", ".join(item.meta.get("repos", []))),
+            ("Work", refs_text(item.front.work, WORK, catalog)),
+            ("PRs", refs_text(item.front.prs, PR, catalog)),
+            ("Repos", ", ".join(item.front.repos)),
         )
         if text
     ]
@@ -74,7 +77,7 @@ def show_text(
 ) -> str:
     """The item for an agent: title, status, links, file and its state
     section (at most ``limit`` lines), or with ``full`` the whole body."""
-    lines = [f"{item.ref} — {item.meta['title']}", status_line(item)]
+    lines = [f"{item.ref} — {item.title}", status_line(item)]
     blockers = open_blockers(item, items)
     if blockers:
         lines.append(f"Blocked by: {', '.join(blockers)}")
@@ -89,15 +92,15 @@ def show_text(
 def _candidates(items: list[Item]) -> list[Item]:
     """Active items and those waiting on the user, the user's first, then
     the most recently updated."""
-    picked = [i for i in items if i.status == "active" or waits_on_me(i)]
+    picked = [i for i in items if i.status is Status.ACTIVE or waits_on_me(i)]
     by_date = sorted(picked, key=lambda i: (i.updated, i.ref), reverse=True)
     return sorted(by_date, key=lambda i: not waits_on_me(i))
 
 
 def _line(item: Item) -> str:
     if waits_on_me(item):
-        return f"- {item.ref} [waiting on you] {item.meta['title']} — {waiting_text(item)}"
-    return f"- {item.ref} [active] {item.meta['title']} — updated {item.updated.isoformat()}"
+        return f"- {item.ref} [waiting on you] {item.title} — {waiting_text(item)}"
+    return f"- {item.ref} [active] {item.title} — updated {item.updated.isoformat()}"
 
 
 def ready_text(items: list[Item]) -> str:

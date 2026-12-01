@@ -68,7 +68,7 @@ def item_drift(item: Item, facts_for: FactsFor) -> Drift:
     after its ``updated`` day. No facts for an entry (no checkout, no branch,
     git failed) means no signal."""
     entries = []
-    for entry in item.meta.get("repos", []):
+    for entry in item.front.repos:
         facts = facts_for(entry, item.updated)
         if facts is not None and facts.stamps:
             entries.append(facts)
@@ -129,7 +129,7 @@ def _repo_folder(folder: str, repo: str) -> bool:
 
 def touches_repo(item: Item, record: LedgerRecord) -> bool:
     """The session sat in a checkout of one of the item's repos (cheap pre-check)."""
-    repos = [split_entry(e)[0] for e in item.meta.get("repos", [])]
+    repos = [split_entry(e)[0] for e in item.front.repos]
     return any(_repo_folder(Path(cwd).name, repo) for cwd, _ in record.checkouts for repo in repos)
 
 

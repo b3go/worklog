@@ -14,7 +14,7 @@ from dataclasses import asdict, dataclass, field, fields, replace
 from pathlib import Path
 
 from .defaults import DEFAULT_BRANCHES, NO_TRACKER
-from .items import OPEN_STATUSES, Item, work_values
+from .items import OPEN_STATUSES, Item
 from .refs import normalize, sort_values
 from .transcripts import SessionSummary
 
@@ -195,8 +195,8 @@ def _same_repo(folder: str, repo: str) -> bool:
 
 def item_values(item: Item, default: str) -> tuple[set[int | str], set[int | str]]:
     """The work items and PRs of ``item`` in their shortest stored form."""
-    work = {normalize(v, default) for v in work_values(item.meta)}
-    return work, {normalize(v, default) for v in item.meta.get("prs", [])}
+    work = {normalize(v, default) for v in item.front.work}
+    return work, {normalize(v, default) for v in item.front.prs}
 
 
 def _shares(item: Item, work: list, prs: list, checkouts: list[list[str]], default: str) -> bool:
@@ -204,7 +204,7 @@ def _shares(item: Item, work: list, prs: list, checkouts: list[list[str]], defau
     return bool(
         item_work & set(work)
         or item_prs & set(prs)
-        or any(_branch_match(e, checkouts) for e in item.meta.get("repos", []))
+        or any(_branch_match(e, checkouts) for e in item.front.repos)
     )
 
 

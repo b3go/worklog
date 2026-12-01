@@ -12,7 +12,7 @@ from worklog.edits import (
     new_item,
     parse_assignment,
 )
-from worklog.items import ItemError
+from worklog.frontmatter import Frontmatter, ItemError, Status
 from worklog.refs import Catalog, Site
 
 # Unit tests run in the Azure DevOps profile the helpers once defaulted to.
@@ -179,15 +179,15 @@ def test_finish_sets_updated_orders_keys_and_validates():
     meta = {"prs": [1], "updated": dt.date(2020, 1, 1), "status": "active", "title": "T"}
     meta["group"] = "gitops"
     meta["blocked_by"] = ["apps/x"]
-    result = finish(meta, TODAY, "w")
-    assert list(result.items()) == [
-        ("title", "T"),
-        ("status", "active"),
-        ("group", "gitops"),
-        ("prs", [1]),
-        ("blocked_by", ["apps/x"]),
-        ("updated", TODAY),
-    ]
+    assert finish(meta, TODAY, "w") == Frontmatter(
+        title="T",
+        status=Status.ACTIVE,
+        group="gitops",
+        updated=TODAY,
+        prs=(1,),
+        blocked_by=("apps/x",),
+        keys=("title", "status", "group", "prs", "blocked_by", "updated"),
+    )
 
 
 @pytest.mark.parametrize(
@@ -205,8 +205,17 @@ def test_finish_refuses_a_waiting_or_parked_item_without_its_keys(extra, message
 
 def test_finish_accepts_a_complete_waiting_and_parked_item():
     waiting = {**BASE, "status": "waiting", "waiting_on": "A", "next_check": TODAY}
-    assert finish(waiting, TODAY, "w")["status"] == "waiting"
-    assert finish({**BASE, "status": "parked", "revisit": TODAY}, TODAY, "w")["revisit"] == TODAY
+    assert finish(waiting, TODAY, "w") == Frontmatter(
+        title="T",
+        status=Status.WAITING,
+        group="gitops",
+        updated=TODAY,
+        waiting_on="A",
+        next_check=TODAY,
+        keys=("title", "status", "group", "waiting_on", "next_check", "updated"),
+    )
+    parked = finish({**BASE, "status": "parked", "revisit": TODAY}, TODAY, "w")
+    assert (parked.status, parked.revisit) == (Status.PARKED, TODAY)
 
 
 def test_finish_keeps_an_unknown_key_so_the_schema_rejects_it():
@@ -224,19 +233,23 @@ def test_finish_runs_the_item_schema():
         finish({**BASE, "title": 5}, TODAY, "w")
 
 
+def _blocked_by(*refs):
+    return Frontmatter("T", Status.ACTIVE, "gitops", TODAY, blocked_by=refs)
+
+
 def test_check_blockers_accepts_known_refs():
-    check_blockers({"blocked_by": ["apps/x"]}, "gitops/kube", {"apps/x", "gitops/kube"})
-    check_blockers({}, "gitops/kube", set())
+    check_blockers(_blocked_by("apps/x"), "gitops/kube", {"apps/x", "gitops/kube"})
+    check_blockers(_blocked_by(), "gitops/kube", set())
 
 
 def test_check_blockers_refuses_the_item_itself():
     with pytest.raises(ItemError, match="gitops/kube cannot be blocked by itself"):
-        check_blockers({"blocked_by": ["gitops/kube"]}, "gitops/kube", {"gitops/kube"})
+        check_blockers(_blocked_by("gitops/kube"), "gitops/kube", {"gitops/kube"})
 
 
 def test_check_blockers_refuses_an_unknown_ref():
     with pytest.raises(ItemError, match="blocked_by: no item named 'apps/y'"):
-        check_blockers({"blocked_by": ["apps/x", "apps/y"]}, "gitops/kube", {"apps/x"})
+        check_blockers(_blocked_by("apps/x", "apps/y"), "gitops/kube", {"apps/x"})
 
 
 def test_new_item_is_active_with_the_template_body_and_today_as_updated():
@@ -247,12 +260,9 @@ def test_new_item_is_active_with_the_template_body_and_today_as_updated():
         TEMPLATE,
         False,
     )
-    assert item.meta == {
-        "title": "Roll out",
-        "status": "active",
-        "group": "gitops",
-        "updated": TODAY,
-    }
+    assert item.front == Frontmatter(
+        title="Roll out", status=Status.ACTIVE, group="gitops", updated=TODAY
+    )
 
 
 def test_new_item_applies_the_given_keys():
@@ -262,15 +272,16 @@ def test_new_item_applies_the_given_keys():
         Assignment("next_check", "=", "2026-12-01"),
         Assignment("work", "=", "1,2"),
     ]
-    assert new_item("gitops/kube", "T", assignments, TODAY, "w").meta == {
-        "title": "T",
-        "status": "waiting",
-        "group": "gitops",
-        "waiting_on": "Sam",
-        "next_check": dt.date(2026, 12, 1),
-        "work": [1, 2],
-        "updated": TODAY,
-    }
+    assert new_item("gitops/kube", "T", assignments, TODAY, "w").front == Frontmatter(
+        title="T",
+        status=Status.WAITING,
+        group="gitops",
+        updated=TODAY,
+        waiting_on="Sam",
+        next_check=dt.date(2026, 12, 1),
+        work=(1, 2),
+        keys=("title", "status", "group", "waiting_on", "next_check", "work", "updated"),
+    )
 
 
 @pytest.mark.parametrize(
