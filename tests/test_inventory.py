@@ -212,7 +212,7 @@ def test_repo_state_leaves_main_empty_when_it_is_outside_the_root():
 
 def test_repo_state_passes_the_checkout_to_main_of():
     seen = []
-    repo_state(REPO, ROOT, _git(), lambda r: seen.append(r))
+    repo_state(REPO, ROOT, _git(), seen.append)
     assert seen == [REPO]
 
 

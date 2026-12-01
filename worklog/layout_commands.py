@@ -107,7 +107,7 @@ def cmd_rewrite_paths(env: Env, args: argparse.Namespace, out: TextIO) -> int:
     return 0
 
 
-def register(sub: argparse._SubParsersAction) -> dict[str, Command]:
+def register(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> dict[str, Command]:
     """Add the add-on's commands to the parser; their handlers by name."""
     sub.add_parser("inventory", help="write inventory/sessions.md and repos.md")
     relocate = sub.add_parser("relocate", help="move groups per the layout file (dry run)")

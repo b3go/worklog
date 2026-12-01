@@ -65,9 +65,10 @@ class TokenSession:
         self._urlopen = urlopen
         self._headers = headers
 
-    def get(self, url: str, params: dict, timeout: int) -> JsonResponse:
+    def get(self, url: str, params: dict[str, Any], timeout: int) -> JsonResponse:
         target = f"{url}?{urlencode(params)}" if params else url
-        request = urllib.request.Request(target, headers=dict(self._headers))
+        # Tracker URLs are https-only: config rejects anything else.
+        request = urllib.request.Request(target, headers=dict(self._headers))  # noqa: S310
         request.add_unredirected_header("Authorization", self._authorization)
         try:
             with self._urlopen(request, timeout=timeout) as response:
@@ -103,7 +104,8 @@ def python_session(auth: PythonAuth, io: AuthIO) -> HttpSession:
     factory = getattr(module, function, None)
     if not callable(factory):
         raise TrackerError(f"auth factory {auth.factory}: {module_name} has no {function}()")
-    return factory()
+    session: HttpSession = factory()  # the factory is outside code; its contract is HttpSession
+    return session
 
 
 def token(auth: EnvAuth | KeyringAuth | CommandAuth | FirstAuth, io: AuthIO) -> str:

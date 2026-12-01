@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, replace
 from enum import StrEnum
 from pathlib import Path
@@ -265,13 +265,14 @@ def broken_warning(broken: list[BrokenItem]) -> str:
     return f"warning: {len(broken)} broken item {noun} ignored: {names}; run `{CLI} check`"
 
 
-def find_item(items: list[Item], ref: str, broken: list[BrokenItem] = ()) -> Item:
+def find_item(items: list[Item], ref: str, broken: Sequence[BrokenItem] = ()) -> Item:
     """Find an item by ``slug`` or ``group/slug``; raise if absent or ambiguous.
 
     A match among ``broken`` files counts: a target that does not parse is an
     error with its own reason, never silently another item.
     """
-    found: list[Item | BrokenItem] = [i for i in (*items, *broken) if ref in (i.slug, i.ref)]
+    candidates: list[Item | BrokenItem] = [*items, *broken]
+    found = [i for i in candidates if ref in (i.slug, i.ref)]
     if len(found) != 1:
         label = "no item" if not found else "several items"
         raise ItemError(f"{label} named '{ref}'")
@@ -344,7 +345,7 @@ def render_index(
     items: list[Item],
     groups: list[str],
     today: dt.date,
-    broken: list[BrokenItem] = (),
+    broken: Sequence[BrokenItem] = (),
     catalog: Catalog = NO_CATALOG,
 ) -> str:
     """Render ``INDEX.md``: open items per group, done counts, broken files."""

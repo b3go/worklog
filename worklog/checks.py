@@ -6,8 +6,8 @@ import datetime as dt
 from pathlib import Path
 
 from .defaults import CLI
+from .frontmatter import OPEN_STATUSES
 from .items import (
-    OPEN_STATUSES,
     STATE_LINE_LIMIT,
     WIP_LIMIT,
     Flag,
@@ -28,7 +28,7 @@ def _attention(item: Item, today: dt.date) -> str:
     marker = flag(item, today)
     if marker is Flag.STALE:
         return (
-            f"{name}: active but not updated since {item.updated.isoformat()}; "
+            f"{name}: active but not updated since {item.updated.isoformat()}; "  # noqa: S608 - prose
             "update it, or set it waiting (waiting_on, next_check), parked or done"
         )
     missing = missing_waiting_keys(item)

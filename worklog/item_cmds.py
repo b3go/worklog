@@ -12,7 +12,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import TextIO
 
-from .defaults import CLI, ITEMS_DIR
+from .defaults import CLI, DONE_DIR, ITEMS_DIR
 from .edits import (
     LIST_KEYS,
     Assignment,
@@ -23,11 +23,10 @@ from .edits import (
     parse_assignment,
 )
 from .env import Env
+from .frontmatter import ItemError
 from .items import (
-    DONE_DIR,
     BrokenItem,
     Item,
-    ItemError,
     broken_warning,
     close_checklist,
     close_item,

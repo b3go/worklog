@@ -11,13 +11,14 @@ import contextlib
 import io
 import json
 from pathlib import Path
-from typing import TextIO
+from typing import Any, TextIO
 
 from .defaults import CLI
 from .digest import digest_hint, hint_for, refreshed_digest
 from .drift import hold_reason, layout_drift, stale_line, touches_repo
 from .env import Env, read_state
 from .errors import GitError, WorklogError
+from .frontmatter import OPEN_STATUSES
 from .hook import (
     build_context,
     drift_candidates,
@@ -36,7 +37,7 @@ from .hook_errors import (
     unseen_hook_error,
 )
 from .item_cmds import attach
-from .items import OPEN_STATUSES, Item, broken_warning
+from .items import Item, broken_warning
 from .ledger import (
     LEDGER_FILE,
     LedgerRecord,
@@ -57,7 +58,7 @@ from .transcripts import summarize
 DRIFT_HOOK_GIT_CALLS = 12
 
 
-def _hook_event(stdin: TextIO) -> dict:
+def _hook_event(stdin: TextIO) -> dict[str, Any]:
     """The JSON object a hook receives on stdin."""
     try:
         event = json.load(stdin)
@@ -150,7 +151,7 @@ def _stop_marker(env: Env, sid: str) -> Path:
     return env.worklog_dir / ".state" / "reminded" / sid
 
 
-def _update_ledger(env: Env, sid: str, event: dict) -> LedgerRecord:
+def _update_ledger(env: Env, sid: str, event: dict[str, Any]) -> LedgerRecord:
     """Merge what the transcript gained since the last turn into the session's
     ledger record, reading only the bytes after the stored offset."""
     path = env.worklog_dir / LEDGER_FILE
@@ -208,7 +209,7 @@ def _drift_marker(env: Env, sid: str, ref: str) -> Path:
     return _stop_marker(env, f"{sid}--drift--{ref.replace('/', '--')}")
 
 
-def _drift_hold(env: Env, event: dict, sid: str, items: list[Item]) -> str:
+def _drift_hold(env: Env, event: dict[str, Any], sid: str, items: list[Item]) -> str:
     """The reason to hold the turn once per item: the attached item's snapshot
     drifted and this session committed on its branch. ``""`` to let the turn end."""
     layout = env.layout()

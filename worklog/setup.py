@@ -9,6 +9,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
+from typing import Any, TypeGuard
 
 from .defaults import CLI
 
@@ -99,7 +100,7 @@ def starter_config(data_dir: Path, home: Path) -> str:
     )
 
 
-def _json_object(text: str | None) -> dict:
+def _json_object(text: str | None) -> dict[str, Any]:
     """``text`` parsed as a JSON object; ``{}`` when it is missing or no object."""
     try:
         data = json.loads(text or "")
@@ -189,7 +190,7 @@ def plugin_events(hooks_text: str | None) -> set[str]:
     return wired_events(_json_object(hooks_text).get("hooks"))
 
 
-def _safe_hooks_path(value: object) -> bool:
+def _safe_hooks_path(value: object) -> TypeGuard[str]:
     """A manifest hooks file path: ``./`` relative, ``.json``, inside the plugin."""
     return (
         isinstance(value, str)

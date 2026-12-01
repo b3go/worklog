@@ -9,7 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from conftest import FakeGit, done, jsonl, tree
+from conftest import FakeGit, done, jsonl, names, tree
 
 from worklog import system
 from worklog.drift import BranchFacts
@@ -346,8 +346,8 @@ def test_repair_worktrees_fixes_links_after_moving_main_and_worktree(repo_with_w
     new_main, new_wt = tmp_path / "new" / "main", tmp_path / "new2" / "wt"
     new_main.parent.mkdir()
     new_wt.parent.mkdir()
-    os.rename(main, new_main)
-    os.rename(wt, new_wt)
+    main.rename(new_main)
+    wt.rename(new_wt)
     DiskOps(make_git(GIT)).repair_worktrees(new_main, (new_wt,))
     status = _git(new_wt, "status", "--porcelain")
     listing = _git(new_main, "worktree", "list", "--porcelain").stdout
@@ -1136,7 +1136,7 @@ def test_backup_archive_holds_a_clonable_bundle_of_all_refs_and_the_state(data_r
     assert _members(target) == [
         "state", "state/ledger.jsonl", "state/reminded", "worklog.bundle",
     ]  # fmt: skip
-    assert os.listdir(target.parent) == ["b.tar.gz"]
+    assert names(target.parent) == ["b.tar.gz"]
     out = tmp_path / "out"
     out.mkdir()
     with system.tarfile.open(target) as tar:
@@ -1188,7 +1188,7 @@ def test_backup_archive_fails_on_a_git_error_and_leaves_nothing(tmp_path):
     with pytest.raises(WorklogError) as exc:
         system.build_backup_archive(git, tmp_path, tmp_path / ".state", target)
     assert str(exc.value) == f"git bundle create failed in {tmp_path}: fatal: nope"
-    assert (seen, os.listdir(tmp_path)) == ([(tmp_path, ["bundle", "create"], ["--all"])], [])
+    assert (seen, names(tmp_path)) == ([(tmp_path, ["bundle", "create"], ["--all"])], [])
 
 
 def test_backup_archive_refuses_a_bundle_that_does_not_verify(tmp_path):
@@ -1199,7 +1199,7 @@ def test_backup_archive_refuses_a_bundle_that_does_not_verify(tmp_path):
     assert str(exc.value) == f"git bundle verify failed in {tmp_path}: fatal: nope"
     assert [step[1] for step in seen] == [["bundle", "create"], ["bundle", "verify"]]
     assert git.homes == [tmp_path, tmp_path]
-    assert os.listdir(tmp_path) == []
+    assert names(tmp_path) == []
 
 
 def test_backup_archive_into_a_missing_folder_fails_without_creating_it(tmp_path):
@@ -1207,7 +1207,7 @@ def test_backup_archive_into_a_missing_folder_fails_without_creating_it(tmp_path
     git, _ = _failing_git("never")
     with pytest.raises(FileNotFoundError):
         system.build_backup_archive(git, tmp_path, tmp_path / ".state", target)
-    assert os.listdir(tmp_path) == []
+    assert names(tmp_path) == []
 
 
 def test_file_names_lists_files_only_sorted(tmp_path):
@@ -1221,7 +1221,7 @@ def test_remove_files_tolerates_files_already_gone(tmp_path):
     (tmp_path / "a").write_text("")
     (tmp_path / "keep").write_text("")
     system.remove_files(tmp_path, ["a", "gone"])
-    assert os.listdir(tmp_path) == ["keep"]
+    assert names(tmp_path) == ["keep"]
 
 
 # ---------------------------------------------------------------- DriftProbe

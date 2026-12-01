@@ -82,13 +82,24 @@ line-length = 100
 target-version = "py313"
 
 [tool.ruff.lint]
-select = ["E", "F", "W", "I", "B", "UP", "SIM", "C90", "PL", "RUF"]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "C90", "PL", "RUF", "PT", "S", "PTH", "DTZ", "T20"]
 ignore = ["PLR0913", "PLR0917", "PLR2004"]
 # "–" (en dash) is the empty-cell marker in generated Markdown tables.
 allowed-confusables = ["–"]
 
 [tool.ruff.lint.mccabe]
 max-complexity = 10
+
+[tool.ruff.lint.per-file-ignores]
+# S101: pytest asserts. S603: tests run git and the CLI with list arguments.
+# S108: "/tmp/..." are fake paths that are never touched. DTZ001: the code under
+# test works with naive local timestamps, so its tests build them.
+"tests/**" = ["S101", "S603", "S108", "DTZ001"]
+
+[tool.mypy]
+# The package is annotated and checked strictly; the tests are not annotated.
+strict = true
+files = ["worklog"]
 
 [tool.mutmut]
 source_paths = ["worklog/"]

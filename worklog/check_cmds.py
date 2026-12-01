@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+from functools import partial
 from typing import TextIO
 
 from .backup import BackupError, archive_name, check_keep, resolve_dest, to_prune
@@ -28,8 +29,9 @@ from .digest import (
 from .drift import finding_text, layout_drift
 from .env import Env
 from .errors import GitError, WorklogError
+from .frontmatter import OPEN_STATUSES
 from .item_cmds import known_refs
-from .items import OPEN_STATUSES, BrokenItem, Item, blocker_findings, flag, unclosed_done_findings
+from .items import BrokenItem, Item, blocker_findings, flag, unclosed_done_findings
 from .ledger import effective_oneoffs
 from .lookups import Lookup, look_up, lookup_findings, ref_findings, wanted
 from .sessions import link_findings
@@ -90,7 +92,7 @@ def _tracker_findings(env: Env, items: list[Item], tolerant: bool) -> list[Findi
     for name, refs in wanted(items, catalog).items():
         api = client(env.config.trackers[name])
         try:
-            look_up(api, lambda name=name: env.session(name), refs, lookup)
+            look_up(api, partial(env.session, name), refs, lookup)
         except TRACKER_ERRORS as exc:
             if not tolerant:
                 raise

@@ -301,7 +301,7 @@ def test_load_items_reports_an_unreadable_file(tmp_path):
     unreadable = tmp_path / "gitops" / "dir.md"
     unreadable.mkdir(parents=True)
     # Linux and macOS raise IsADirectoryError, Windows PermissionError.
-    with pytest.raises(OSError) as error:
+    with pytest.raises((IsADirectoryError, PermissionError)) as error:
         unreadable.read_text(encoding="utf-8")
     _, broken = _load_dir(tmp_path)
     assert broken == [BrokenItem("gitops", "dir", f"{unreadable}: cannot read: {error.value}")]

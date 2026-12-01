@@ -7,6 +7,7 @@ import re
 from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from typing import Any
 
 from .refs import AZURE_DEVOPS, NO_CATALOG, PR, WORK, Catalog, refs_in_text, sort_values
 
@@ -88,12 +89,12 @@ class _Accumulator:
     first_prompt: str = ""
     user_turns: int = 0
     timestamps: list[str] = field(default_factory=list)
-    cwds: Counter = field(default_factory=Counter)
-    branches: Counter = field(default_factory=Counter)
+    cwds: Counter[str] = field(default_factory=Counter)
+    branches: Counter[str] = field(default_factory=Counter)
     work_items: set[int | str] = field(default_factory=set)
     pull_requests: set[int | str] = field(default_factory=set)
     tool_uses: int = 0
-    checkouts: Counter = field(default_factory=Counter)
+    checkouts: Counter[tuple[str, str]] = field(default_factory=Counter)
     commands: dict[str, str] = field(default_factory=dict)
     created_work_items: set[int | str] = field(default_factory=set)
     created_pull_requests: set[int | str] = field(default_factory=set)
@@ -137,7 +138,7 @@ def mentions(text: str, catalog: Catalog) -> tuple[set[int | str], set[int | str
     return work, prs
 
 
-def message_texts(record: dict) -> list[str]:
+def message_texts(record: dict[str, Any]) -> list[str]:
     """The plain-text parts of a user or assistant record (no tool I/O)."""
     content = record.get("message", {}).get("content")
     if isinstance(content, str):
@@ -151,7 +152,7 @@ def message_texts(record: dict) -> list[str]:
     ]
 
 
-def _tool_uses(record: dict) -> int:
+def _tool_uses(record: dict[str, Any]) -> int:
     """Tool calls in one assistant record; ``0`` for any other record."""
     if record.get("type") != "assistant":
         return 0
@@ -161,14 +162,14 @@ def _tool_uses(record: dict) -> int:
     return sum(1 for part in content if isinstance(part, dict) and part.get("type") == "tool_use")
 
 
-def _content_parts(record: dict) -> list[dict]:
+def _content_parts(record: dict[str, Any]) -> list[dict[str, Any]]:
     content = record.get("message", {}).get("content")
     if not isinstance(content, list):
         return []
     return [part for part in content if isinstance(part, dict)]
 
 
-def _result_text(part: dict) -> str:
+def _result_text(part: dict[str, Any]) -> str:
     content = part.get("content")
     if isinstance(content, str):
         return content
@@ -179,7 +180,7 @@ def _result_text(part: dict) -> str:
     )
 
 
-def _on_creations(acc: _Accumulator, record: dict) -> None:
+def _on_creations(acc: _Accumulator, record: dict[str, Any]) -> None:
     """Remember Bash commands by call id; when the result of one that ran the
     PR or work item creation script arrives, take the ids it reports creating.
 
@@ -191,7 +192,8 @@ def _on_creations(acc: _Accumulator, record: dict) -> None:
             if isinstance(command, str) and isinstance(part.get("id"), str):
                 acc.commands[part["id"]] = command
         elif part.get("type") == "tool_result":
-            command = acc.commands.get(part.get("tool_use_id"), "")
+            call_id = part.get("tool_use_id")
+            command = acc.commands.get(call_id, "") if isinstance(call_id, str) else ""
             _on_result(acc, command, _result_text(part))
 
 
@@ -208,7 +210,7 @@ def _on_result(acc: _Accumulator, command: str, text: str) -> None:
         acc.created_work_items |= refs_in_text(text, acc.catalog)[WORK]
 
 
-def _on_conversation(acc: _Accumulator, record: dict) -> None:
+def _on_conversation(acc: _Accumulator, record: dict[str, Any]) -> None:
     if record.get("isSidechain"):
         return
     if record.get("timestamp"):
@@ -234,19 +236,19 @@ def _on_conversation(acc: _Accumulator, record: dict) -> None:
             acc.first_prompt = acc.first_prompt or clean_prompt(text)
 
 
-def _on_ai_title(acc: _Accumulator, record: dict) -> None:
+def _on_ai_title(acc: _Accumulator, record: dict[str, Any]) -> None:
     acc.ai_title = record.get("aiTitle") or acc.ai_title
 
 
-def _on_custom_title(acc: _Accumulator, record: dict) -> None:
+def _on_custom_title(acc: _Accumulator, record: dict[str, Any]) -> None:
     acc.custom_title = record.get("customTitle") or acc.custom_title
 
 
-def _on_last_prompt(acc: _Accumulator, record: dict) -> None:
+def _on_last_prompt(acc: _Accumulator, record: dict[str, Any]) -> None:
     acc.last_prompt = clean_prompt(record.get("lastPrompt") or "")
 
 
-def _on_bridge(acc: _Accumulator, record: dict) -> None:
+def _on_bridge(acc: _Accumulator, record: dict[str, Any]) -> None:
     acc.bridge = record.get("bridgeSessionId") or acc.bridge
 
 
@@ -260,7 +262,7 @@ _HANDLERS = {
 }
 
 
-def _records(lines: Iterable[str]) -> Iterable[dict]:
+def _records(lines: Iterable[str]) -> Iterable[dict[str, Any]]:
     for line in lines:
         try:
             record = json.loads(line)
@@ -270,7 +272,7 @@ def _records(lines: Iterable[str]) -> Iterable[dict]:
             yield record
 
 
-def _ranked(counter: Counter) -> list[str]:
+def _ranked[T](counter: Counter[T]) -> list[T]:
     return [value for value, _ in counter.most_common()]
 
 
@@ -287,7 +289,8 @@ def summarize(
     ``catalog`` which tracker URLs count and what a bare number means."""
     acc = _Accumulator(detect=detect, catalog=catalog)
     for record in _records(lines):
-        handler = _HANDLERS.get(record.get("type"))
+        kind = record.get("type")
+        handler = _HANDLERS.get(kind) if isinstance(kind, str) else None
         if handler:
             handler(acc, record)
     if not acc.timestamps:
