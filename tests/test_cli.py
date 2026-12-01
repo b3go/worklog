@@ -51,8 +51,9 @@ def help_layout(text):
 
 
 @pytest.fixture
-def env(tmp_path):
-    """Every location under tmp_path; the layout root is tmp_path/src."""
+def env(tmp_path, tmp_path_factory):
+    """Every location under tmp_path; the layout root is tmp_path/src. The
+    process table is an empty stand-in for ``/proc`` outside tmp_path."""
     worklog = tmp_path / "worklog"
     claude = tmp_path / "claude"
     (worklog / "items").mkdir(parents=True)
@@ -60,7 +61,8 @@ def env(tmp_path):
         (claude / sub).mkdir(parents=True)
     (tmp_path / "src").mkdir()
     config = replace(ado_config(tmp_path), layout_file=worklog / "layout.yaml")
-    return Env(worklog, claude, tmp_path, TODAY, environ={}, config=config)
+    proc = tmp_path_factory.mktemp("proc")
+    return Env(worklog, claude, tmp_path, TODAY, proc_dir=proc, environ={}, config=config)
 
 
 def write_config(env, monkeypatch, extra=""):
@@ -577,10 +579,9 @@ def test_relocate_is_refused_when_the_source_is_missing(env):
 
 def test_relocate_is_refused_while_a_session_runs_inside_the_source(env):
     root = populate_relocation(env)
+    (env.proc_dir / "4242").mkdir()
     (env.claude_dir / "sessions" / "live.json").write_text(
-        json.dumps(
-            {"pid": os.getpid(), "cwd": str(root / "old" / "r1" / "sub"), "sessionId": "live"}
-        )
+        json.dumps({"pid": 4242, "cwd": str(root / "old" / "r1" / "sub"), "sessionId": "live"})
     )
     before = tree(env.home)
     code, out = run(env, "relocate", "--group", "g", "--apply")
@@ -595,9 +596,21 @@ def test_relocate_is_refused_while_a_session_runs_inside_the_source(env):
 def test_relocate_ignores_a_session_file_whose_process_is_gone(env):
     root = populate_relocation(env)
     (env.claude_dir / "sessions" / "dead.json").write_text(
-        json.dumps({"pid": 4194305, "cwd": str(root / "old" / "r1"), "sessionId": "dead"})
+        json.dumps({"pid": 4242, "cwd": str(root / "old" / "r1"), "sessionId": "dead"})
     )
     assert run(env, "relocate", "--group", "g")[0] == 0
+
+
+def test_relocate_is_refused_without_a_process_table_and_nothing_changes(env):
+    populate_relocation(env)
+    env.proc_dir = env.proc_dir / "missing"
+    before = tree(env.home)
+    assert run(env, "relocate", "--group", "g", "--apply") == (
+        2,
+        f"error: relocate finds running processes through {env.proc_dir}, which is missing:"
+        " it runs on Linux only\n",
+    )
+    assert tree(env.home) == before
 
 
 def test_relocate_of_an_unknown_group_exits_2(env):

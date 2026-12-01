@@ -482,9 +482,9 @@ def process_cwds(proc: Path, own_pids: set[int]) -> list[LiveSession]:
     return result
 
 
-def pid_alive(pid: int) -> bool:
-    """True while a process with ``pid`` exists on this Linux host."""
-    return Path(f"/proc/{pid}").exists()
+def pid_alive(proc: Path, pid: int) -> bool:
+    """True while ``proc`` (Linux's ``/proc``) lists a process ``pid``."""
+    return (proc / str(pid)).exists()
 
 
 def _git_stdout(git: GitRunner, repo: Path, args: Sequence[str]) -> str:
