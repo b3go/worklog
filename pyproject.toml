@@ -11,7 +11,7 @@ license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "Benjamin Gottwald" }]
 requires-python = ">=3.13"
-dependencies = ["PyYAML==6.0.3"]
+dependencies = ["PyYAML>=6.0.2,<7"]
 classifiers = [
     "Environment :: Console",
     "Operating System :: OS Independent",
@@ -25,11 +25,24 @@ classifiers = [
 [project.optional-dependencies]
 # What a `python` auth factory for an on-prem Azure DevOps Server typically
 # imports: requests with NTLM, and the OS keyring (also for `keyring` auth).
-ado-server = ["requests==2.34.2", "requests-ntlm==1.3.0", "keyring==25.7.0"]
+ado-server = ["requests>=2.32,<3", "requests-ntlm>=1.3,<2", "keyring>=25,<26"]
 # Kerberos for such a factory. gssapi has no Linux wheels: building it needs
 # the Kerberos headers (krb5-devel, libkrb5-dev) and a C compiler.
-kerberos = ["requests==2.34.2", "requests-gssapi==1.4.0"]
-keyring = ["keyring==25.7.0"]
+kerberos = ["requests>=2.32,<3", "requests-gssapi>=1.4,<2"]
+keyring = ["keyring>=25,<26"]
+
+[dependency-groups]
+dev = [
+  "mutmut>=3.8.1",
+  "mypy>=1.20",
+  "pre-commit>=4",
+  "pytest>=9.1",
+  "pytest-cov>=7",
+  "ruff>=0.14",
+  "types-PyYAML",
+  # worklog.system imports keyring lazily; the type checker needs it installed.
+  "keyring>=25,<26",
+]
 
 [project.scripts]
 worklog = "worklog.cli:run"
@@ -46,12 +59,12 @@ include = [
   "README.md",
   "CONTRIBUTING.md",
   "LICENSE",
-  "requirements-dev.txt",
+  "uv.lock",
+  ".pre-commit-config.yaml",
 ]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["."]
 
 [tool.coverage.run]
 source = ["worklog"]
@@ -68,7 +81,7 @@ target-version = "py313"
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "SIM", "C90", "PL", "RUF"]
-ignore = ["PLR0913", "PLR2004"]
+ignore = ["PLR0913", "PLR0917", "PLR2004"]
 # "–" (en dash) is the empty-cell marker in generated Markdown tables.
 allowed-confusables = ["–"]
 

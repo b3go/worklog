@@ -24,16 +24,15 @@ jobs:
         with:
           version: "0.13.7"
           python-version: "3.15"
-          activate-environment: true
-          cache-dependency-glob: requirements-dev.txt
-      - run: uv pip install -r requirements-dev.txt
-      - run: ulimit -c 0 && mutmut run
-      - run: mutmut export-cicd-stats
+          cache-dependency-glob: uv.lock
+      - run: uv sync --locked
+      - run: ulimit -c 0 && uv run mutmut run
+      - run: uv run mutmut export-cicd-stats
       # Score = (killed + timeout) / all mutants; "no tests", survivors,
       # suspicious and skipped mutants all count against it.
       - name: Check the mutation score is at least 97.5 %
         run: |
-          python - mutants/mutmut-cicd-stats.json <<'EOF'
+          uv run python - mutants/mutmut-cicd-stats.json <<'EOF'
           import json, os, sys
           with open(sys.argv[1]) as f:
               s = json.load(f)
@@ -46,4 +45,4 @@ jobs:
           EOF
       - name: List surviving mutants
         if: failure()
-        run: mutmut results
+        run: uv run mutmut results
