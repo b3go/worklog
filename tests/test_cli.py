@@ -2,6 +2,7 @@ import datetime as dt
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -34,6 +35,19 @@ from worklog.trackers.base import TrackerError
 
 GIT = shutil.which("git")
 NEEDS_GIT = pytest.mark.skipif(GIT is None, reason="git required")
+
+
+def help_layout(text):
+    """The help snapshots follow the argparse layout of Python 3.13 and later.
+
+    Python 3.12 repeats an option's metavar after each alias (``--work WORK,
+    --ado WORK``) and wraps a long usage line differently, so there both sides
+    are compared by their words, with the repeated metavars folded away.
+    """
+    if sys.version_info >= (3, 13):
+        return text
+    text = re.sub(r"(-[\w-]+) ([A-Z_]+), (-[\w-]+) \2\b", r"\1, \3 \2", text)
+    return " ".join(text.split())
 
 
 @pytest.fixture
@@ -1968,7 +1982,7 @@ def test_help_output_of_every_command_is_stable(env, monkeypatch, capsys, comman
     with pytest.raises(SystemExit) as exc:
         run(env, *argv)
     assert exc.value.code == 0
-    assert capsys.readouterr().out == HELP_TEXTS[command]
+    assert help_layout(capsys.readouterr().out) == help_layout(HELP_TEXTS[command])
 
 
 def test_build_parser_leaves_out_the_layout_commands_by_default():
@@ -1981,7 +1995,8 @@ def test_help_without_a_layout_file_leaves_out_the_layout_commands(env, monkeypa
     env.config = replace(env.config, layout_file=None)
     with pytest.raises(SystemExit) as exc:
         run(env, "--help")
-    assert (exc.value.code, capsys.readouterr().out) == (0, PLAIN_TOP_HELP)
+    out = help_layout(capsys.readouterr().out)
+    assert (exc.value.code, out) == (0, help_layout(PLAIN_TOP_HELP))
 
 
 def test_a_layout_command_without_a_layout_file_is_an_unknown_command(env, capsys):
