@@ -74,8 +74,9 @@ def _item_line(item: Item, today: dt.date, catalog: Catalog) -> str:
         parts.append("STALE: update it, or set it waiting, parked or done")
     elif marker is Flag.DUE:
         parts.append("DUE: follow up")
-    elif marker is Flag.REVISIT and item.front.revisit:
-        parts.append(f"REVISIT since {item.front.revisit.isoformat()}: resume, close or defer")
+    elif marker is Flag.REVISIT:
+        revisit = item.front.revisit
+        parts.append(f"REVISIT since {revisit}: resume, close or defer")
     return " — ".join(parts)
 
 
