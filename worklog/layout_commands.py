@@ -72,7 +72,7 @@ def cmd_relocate(env: Env, args: argparse.Namespace, out: TextIO) -> int:
 
 def _relative_moves(layout: Layout) -> dict[str, str]:
     return {
-        str(src.relative_to(layout.root)): str(dst.relative_to(layout.root))
+        src.relative_to(layout.root).as_posix(): dst.relative_to(layout.root).as_posix()
         for src, dst in layout.moves().items()
     }
 

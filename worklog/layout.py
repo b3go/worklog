@@ -115,7 +115,8 @@ def _check_names(names: dict[str, str], where: str) -> None:
 def _check_relative(paths: list[str], where: str) -> None:
     for path in paths:
         parts = Path(path).parts
-        if not parts or Path(path).is_absolute() or ".." in parts:
+        # anchor, not is_absolute(): on Windows "/x" has no drive but is rooted
+        if not parts or Path(path).anchor or ".." in parts:
             raise LayoutError(f"{where}: '{path}' must be relative to the root")
 
 

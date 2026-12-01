@@ -216,4 +216,5 @@ file and `os.replace`, which on Windows is retried for up to five attempts
 while another process has the file open. The hooks and the commit guard
 call the `worklog` executable that `uv tool install` puts on `PATH`; no
 shell script is needed on any platform. The layout file's `relocate` is
-Linux only.
+Linux only. `rewrite-paths` matches paths spelled with `/` (`~/src/...`,
+`C:/Users/me/src/...` on Windows), not with backslashes.

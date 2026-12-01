@@ -46,10 +46,11 @@ def text_pattern(prefixes: list[str], olds: list[str]) -> re.Pattern[str]:
 
 
 def root_prefixes(root: Path, home: Path) -> list[str]:
-    """Spellings of ``root/`` found in notes: absolute and ``~``-relative."""
-    prefixes = [f"{root}/"]
+    """Spellings of ``root/`` found in notes: absolute and ``~``-relative,
+    both with ``/`` separators (on Windows too)."""
+    prefixes = [f"{root.as_posix()}/"]
     if root.is_relative_to(home):
-        prefixes.append(f"~/{root.relative_to(home)}/")
+        prefixes.append(f"~/{root.relative_to(home).as_posix()}/")
     return prefixes
 
 
