@@ -1,6 +1,7 @@
+from functools import partial
 from pathlib import Path
 
-from conftest import ado_default, item_text
+from conftest import ADO_CATALOG, item_text
 
 from worklog.items import parse_item
 from worklog.views import ready_text, show_text, status_line
@@ -12,7 +13,7 @@ BODY = (
 )
 
 # Unit tests run in the Azure DevOps profile the helpers once defaulted to.
-show_text = ado_default(show_text)
+show_text = partial(show_text, catalog=ADO_CATALOG)
 
 
 def _item(slug="kube", group="gitops", **kwargs):

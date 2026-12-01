@@ -2,26 +2,27 @@
 ``sessions.tsv`` readers, through ``main``."""
 
 import json
-import shutil
 
 import pytest
-from conftest import item_text, write_item
-from test_cli import _fake_git, _git_out, _ok, env, git_worklog, hook, run, tree, write_layout
+from conftest import (
+    NEEDS_GIT,
+    done,
+    fake_git,
+    forbid_git,
+    git_out,
+    hook,
+    item_text,
+    run,
+    tree,
+    tsv,
+    write_item,
+    write_layout,
+)
 
 from worklog.edits import TEMPLATE
 from worklog.errors import WorklogError
 
-__all__ = ["env", "git_worklog"]  # fixtures used by name
-NEEDS_GIT = pytest.mark.skipif(shutil.which("git") is None, reason="git required")
 ME = "owner: me\nwaiting_on: run it\nnext_check: 2026-12-01\n"
-
-
-def _tsv(env):
-    return (env.worklog_dir / "sessions.tsv").read_text(encoding="utf-8")
-
-
-def _no_git(env):
-    env.git = lambda: (_ for _ in ()).throw(AssertionError("git must not run"))
 
 
 # --------------------------------------------------------------------- new
@@ -29,7 +30,7 @@ def _no_git(env):
 
 def test_new_writes_the_item_from_the_template_and_commits_it(env):
     write_layout(env)
-    git = _fake_git(env, _ok(), _ok())
+    git = fake_git(env, done(), done())
     code, out = run(env, "new", "gitops/kube", "--title", "Kubelogin", "--work", "1, 2")
     assert (code, out) == (0, "created items/gitops/kube.md\nchore(gitops/kube): new item\n")
     assert (env.items_dir / "gitops" / "kube.md").read_text(encoding="utf-8") == (
@@ -48,7 +49,7 @@ def test_new_writes_the_item_from_the_template_and_commits_it(env):
 def test_new_takes_every_key_and_attaches_the_session_in_the_same_commit(env):
     write_layout(env)
     write_item(env.items_dir, "base")
-    git = _fake_git(env, _ok(), _ok())
+    git = fake_git(env, done(), done())
     argv = [
         "new", "tooling/tool", "--title", "Tool", "--status", "waiting",
         "--waiting-on", "Sam", "--next-check", "2026-12-01", "--owner", "me",
@@ -67,16 +68,16 @@ def test_new_takes_every_key_and_attaches_the_session_in_the_same_commit(env):
         "next_check: 2026-12-01\nowner: me\nrevisit: 2027-01-01\nrepos: [r@feat/x, s]\n"
         "prs: [7]\nblocked_by: [gitops/base]\nupdated: 2026-11-24\n"
     )
-    assert _tsv(env) == "s1\ttooling/tool\t2026-11-24\n"
+    assert tsv(env) == "s1\ttooling/tool\t2026-11-24\n"
     assert git.calls[1][1][-2:] == ["items/tooling/tool.md", "sessions.tsv"]
 
 
 def test_new_with_no_commit_writes_and_links_without_git(env):
     write_layout(env)
-    _no_git(env)
+    forbid_git(env)
     code, out = run(env, "new", "gitops/kube", "--title", "K", "--session", "s1", "--no-commit")
     assert (code, out) == (0, "created items/gitops/kube.md\nattached s1 to gitops/kube\n")
-    assert _tsv(env) == "s1\tgitops/kube\t2026-11-24\n"
+    assert tsv(env) == "s1\tgitops/kube\t2026-11-24\n"
 
 
 @pytest.mark.parametrize(
@@ -95,7 +96,7 @@ def test_new_with_no_commit_writes_and_links_without_git(env):
 )
 def test_new_refuses_invalid_input_and_writes_nothing(env, argv, error):
     write_layout(env)
-    _no_git(env)
+    forbid_git(env)
     before = tree(env.worklog_dir)
     code, out = run(env, "new", *argv)
     assert (code, out.startswith("error: "), error in out) == (2, True, True)
@@ -181,7 +182,7 @@ def test_set_changes_keys_sets_updated_keeps_the_body_and_commits(env):
     write_layout(env)
     body = "## Goal\n\nx\n\n## State & next steps\n\nkeep me\n"
     path = write_item(env.items_dir, "kube", updated="2026-11-01", extra="prs: [5]\n", body=body)
-    git = _fake_git(env, _ok(), _ok())
+    git = fake_git(env, done(), done())
     argv = ["status=waiting", "waiting_on=Sam", "next_check=2026-12-01", "prs+=6", "prs-=5"]
     assert run(env, "set", "kube", *argv) == (
         0,
@@ -198,7 +199,7 @@ def test_set_changes_keys_sets_updated_keeps_the_body_and_commits(env):
 def test_set_takes_a_commit_message(env):
     write_layout(env)
     write_item(env.items_dir, "kube")
-    git = _fake_git(env, _ok(), _ok())
+    git = fake_git(env, done(), done())
     assert run(env, "set", "kube", "owner=me", "--message", "hand over")[0] == 0
     assert git.calls[1][1][2] == "chore(gitops/kube): hand over"
 
@@ -206,7 +207,7 @@ def test_set_takes_a_commit_message(env):
 def test_set_with_no_commit_writes_through_the_atomic_writer_without_git(env):
     write_layout(env)
     path = write_item(env.items_dir, "kube")
-    _no_git(env)
+    forbid_git(env)
     writes = []
     env.write_file = lambda target, text: writes.append((target, "revisit" in text))
     assert run(env, "set", "kube", "status=parked", "revisit=2027-01-01", "--no-commit") == (
@@ -219,7 +220,7 @@ def test_set_with_no_commit_writes_through_the_atomic_writer_without_git(env):
 def test_set_that_changes_nothing_writes_and_commits_nothing(env):
     write_layout(env)
     write_item(env.items_dir, "kube", updated="2026-11-01", extra="prs: [5]\n")
-    _no_git(env)
+    forbid_git(env)
     before = tree(env.worklog_dir)
     assert run(env, "set", "kube", "prs+=5", "status=active") == (
         0,
@@ -244,7 +245,7 @@ def test_set_that_changes_nothing_writes_and_commits_nothing(env):
 def test_set_refuses_unknown_keys_and_invalid_values_and_changes_nothing(env, assignments, error):
     write_layout(env)
     write_item(env.items_dir, "kube")
-    _no_git(env)
+    forbid_git(env)
     before = tree(env.worklog_dir)
     code, out = run(env, "set", "kube", *assignments)
     assert (code, error in out) == (2, True)
@@ -403,10 +404,10 @@ def test_digest_counts_the_new_kinds_of_findings(env):
 def test_precommit_allows_sessions_tsv_alone_and_with_one_item(git_worklog):
     env = git_worklog
     (env.worklog_dir / "sessions.tsv").write_text("s1\tgitops/kube\t2026-11-24\n")
-    _git_out(env, "add", "sessions.tsv")
+    git_out(env, "add", "sessions.tsv")
     assert run(env, "precommit") == (0, "")
     write_item(env.items_dir, "kube")
-    _git_out(env, "add", "-A")
+    git_out(env, "add", "-A")
     assert run(env, "precommit") == (0, "")
 
 
@@ -414,7 +415,7 @@ def test_precommit_allows_sessions_tsv_alone_and_with_one_item(git_worklog):
 def test_precommit_refuses_a_staged_sessions_tsv_with_bad_lines(git_worklog):
     env = git_worklog
     (env.worklog_dir / "sessions.tsv").write_text("s1 gitops/kube\nx\n")
-    _git_out(env, "add", "sessions.tsv")
+    git_out(env, "add", "sessions.tsv")
     assert run(env, "precommit") == (
         1,
         "worklog pre-commit: sessions.tsv does not parse: "
@@ -428,16 +429,16 @@ def test_new_and_attach_each_commit_only_their_own_paths_in_a_real_repo(git_work
     env = git_worklog
     write_layout(env)
     write_item(env.items_dir, "old")
-    _git_out(env, "add", "-A")
-    _git_out(env, "commit", "-q", "-m", "seed")
+    git_out(env, "add", "-A")
+    git_out(env, "commit", "-q", "-m", "seed")
     assert run(env, "new", "gitops/kube", "--title", "K", "--session", "s1")[0] == 0
     assert run(env, "attach", "old", "--session", "s2")[0] == 0
     commits = [
-        _git_out(env, "show", "--name-only", "--format=%s", f"HEAD~{n}").split() for n in (1, 0)
+        git_out(env, "show", "--name-only", "--format=%s", f"HEAD~{n}").split() for n in (1, 0)
     ]
     assert commits == [
         ["chore(gitops/kube):", "new", "item", "items/gitops/kube.md", "sessions.tsv"],
         ["chore(gitops/old):", "attach", "session", "s2", "sessions.tsv"],
     ]
-    assert _git_out(env, "status", "--porcelain") == ""
-    assert _tsv(env) == "s1\tgitops/kube\t2026-11-24\ns2\tgitops/old\t2026-11-24\n"
+    assert git_out(env, "status", "--porcelain") == ""
+    assert tsv(env) == "s1\tgitops/kube\t2026-11-24\ns2\tgitops/old\t2026-11-24\n"

@@ -1,10 +1,11 @@
 import datetime as dt
 import re
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 
 import pytest
-from conftest import TODAY, ado_default, item_text, write_item
+from conftest import ADO_CATALOG, TODAY, item_text, write_item
 
 from worklog.frontmatter import Frontmatter, Owner, Status
 from worklog.items import (
@@ -36,7 +37,7 @@ from worklog.items import (
 from worklog.system import item_files, read_text
 
 # Unit tests run in the Azure DevOps profile the helpers once defaulted to.
-render_index = ado_default(render_index)
+render_index = partial(render_index, catalog=ADO_CATALOG)
 
 PATH = Path("/w/items/gitops/kubelogin.md")
 
@@ -416,6 +417,16 @@ def test_render_item_writes_lists_inline_keeps_the_key_order_and_unicode():
     )
 
 
+def test_render_item_writes_a_date_used_twice_twice_without_an_anchor():
+    day = dt.date(2026, 11, 24)
+    front = Frontmatter("T", Status.WAITING, "gitops", day, waiting_on="Sam", next_check=day)
+    keys = ("title", "status", "group", "waiting_on", "next_check", "updated")
+    assert render_item(Item("x", "gitops", replace(front, keys=keys), "")) == (
+        "---\ntitle: T\nstatus: waiting\ngroup: gitops\nwaiting_on: Sam\n"
+        "next_check: 2026-11-24\nupdated: 2026-11-24\n---\n"
+    )
+
+
 def test_render_item_gives_back_the_text_parse_item_read():
     text = (
         "---\nstatus: waiting\ntitle: 'a: b'\ngroup: gitops\nprs: []\nowner: external\n"
@@ -567,7 +578,8 @@ def test_decision_bullets_ignore_bullets_before_any_heading_and_accept_nested_on
     "value", ["gitops/a", "[gitops]", "[gitops/a/b]", "[gitops/a b]", "[1]", "[' gitops/a']"]
 )
 def test_blocked_by_must_be_a_list_of_group_slug(value):
-    with pytest.raises(ItemError, match="blocked_by must be a list of group/slug"):
+    message = f"{PATH}: blocked_by must be a list of group/slug"
+    with pytest.raises(ItemError, match=f"^{re.escape(message)}$"):
         _item(extra=f"blocked_by: {value}\n")
 
 

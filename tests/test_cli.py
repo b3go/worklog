@@ -12,22 +12,40 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-import yaml
 from conftest import (
+    DIGEST_NOW,
+    GIT,
+    NEEDS_GIT,
     SCRIPT_DETECT,
+    SID,
     TODAY,
+    TS,
+    FakeGit,
+    RoutedSession,
     ado_config,
+    done,
+    fake_git,
+    forbid_git,
+    git_out,
+    hook,
+    isolate_git,
     item_text,
     jsonl,
-    layout_data,
+    link,
+    link_line,
+    run,
     set_home,
+    stop_event,
+    stop_hook,
+    tool_record,
     tree,
+    tsv,
     write_item,
+    write_layout,
 )
 
 from worklog import cli, hook_cmds, layout_commands, setup_cmds
 from worklog import env as env_module
-from worklog.cli import main
 from worklog.config import Config
 from worklog.encoding import project_dir_name
 from worklog.env import Env, configured_session, read_state
@@ -36,26 +54,9 @@ from worklog.hook import RULES
 from worklog.items import parse_item
 from worklog.trackers.base import TrackerError
 
-GIT = shutil.which("git")
-NEEDS_GIT = pytest.mark.skipif(GIT is None, reason="git required")
 # relocate runs on Linux only (docs/configuration.md): it finds running
 # processes through /proc and remaps moved folders at "/" boundaries.
 RELOCATE = pytest.mark.skipif(os.name == "nt", reason="relocate is Linux only")
-
-
-@pytest.fixture
-def env(tmp_path, tmp_path_factory):
-    """Every location under tmp_path; the layout root is tmp_path/src. The
-    process table is an empty stand-in for ``/proc`` outside tmp_path."""
-    worklog = tmp_path / "worklog"
-    claude = tmp_path / "claude"
-    (worklog / "items").mkdir(parents=True)
-    for sub in ("projects", "sessions", "skills"):
-        (claude / sub).mkdir(parents=True)
-    (tmp_path / "src").mkdir()
-    config = replace(ado_config(tmp_path), layout_file=worklog / "layout.yaml")
-    proc = tmp_path_factory.mktemp("proc")
-    return Env(worklog, claude, tmp_path, TODAY, proc_dir=proc, environ={}, config=config)
 
 
 def write_config(env, monkeypatch, extra=""):
@@ -69,29 +70,12 @@ def write_config(env, monkeypatch, extra=""):
     monkeypatch.setenv("WORKLOG_CONFIG", str(path))
 
 
-def link(env, slug, sid, group="gitops"):
-    """Record ``sid`` on item ``group/slug`` in ``sessions.tsv``."""
-    with (env.worklog_dir / "sessions.tsv").open("a", encoding="utf-8", newline="\n") as file:
-        file.write(f"{sid}\t{group}/{slug}\t2026-11-20\n")
-
-
-def write_layout(env, data=None):
-    root = str(env.home / "src")
-    (env.worklog_dir / "layout.yaml").write_text(yaml.safe_dump(data or layout_data(root)))
-
-
 def move_layout(env):
     """Group g takes repo old/r1 (becomes g/r1) and the project dir proj."""
     root = str(env.home / "src")
     write_layout(
         env, {"root": root, "groups": {"g": {"repos": {"old/r1": "r1"}, "projects": ["proj"]}}}
     )
-
-
-def run(env, *argv, stdin=""):
-    out = io.StringIO()
-    code = main(list(argv), env, io.StringIO(stdin), out)
-    return code, out.getvalue()
 
 
 # ------------------------------------------------------------------ index
@@ -187,23 +171,15 @@ def _meta(path):
     return parse_item(path.read_text(encoding="utf-8"), path).meta
 
 
-def _tsv(env):
-    return (env.worklog_dir / "sessions.tsv").read_text(encoding="utf-8")
-
-
-def _link(sid, ref="gitops/kube", date="2026-11-24"):
-    return f"{sid}\t{ref}\t{date}\n"
-
-
 def test_attach_appends_a_line_to_sessions_tsv_and_leaves_the_item_alone(env):
     write_layout(env)
     path = write_item(env.items_dir, "kube", updated="2026-11-01")
     before = path.read_text(encoding="utf-8")
-    (env.worklog_dir / "sessions.tsv").write_text(_link("s0", "gitops/other"))
+    (env.worklog_dir / "sessions.tsv").write_text(link_line("s0", "gitops/other"))
     code, out = run(env, "attach", "kube", "--session", "s1", "--no-commit")
     assert (code, out) == (0, "attached s1 to gitops/kube\n")
     assert path.read_text(encoding="utf-8") == before
-    assert _tsv(env) == _link("s0", "gitops/other") + _link("s1")
+    assert tsv(env) == link_line("s0", "gitops/other") + link_line("s1")
 
 
 def test_attach_twice_writes_and_commits_nothing_and_says_so(env):
@@ -211,13 +187,13 @@ def test_attach_twice_writes_and_commits_nothing_and_says_so(env):
     write_item(env.items_dir, "kube")
     run(env, "attach", "kube", "--session", "s1", "--no-commit")
     before = tree(env.worklog_dir)
-    env.git = lambda: (_ for _ in ()).throw(AssertionError("git must not run"))
+    forbid_git(env)
     assert run(env, "attach", "kube", "--session", "s1") == (
         0,
         "s1 is already attached to gitops/kube; nothing written\n",
     )
     assert tree(env.worklog_dir) == before
-    assert _tsv(env) == _link("s1")
+    assert tsv(env) == link_line("s1")
 
 
 def test_attach_writes_plain_dates_without_yaml_anchors(env):
@@ -237,41 +213,14 @@ def test_attach_never_rewrites_a_file(env):
     assert writes == []
 
 
-class RecordingGit:
-    """Strict git runner: pops one result per call, records every call."""
-
-    def __init__(self, *results):
-        self.results = list(results)
-        self.calls = []
-
-    def __call__(self, cwd, args):
-        self.calls.append((cwd, list(args)))
-        return self.results.pop(0)
-
-
-def _fake_git(env, *results):
-    git = RecordingGit(*results)
-    env.git = lambda: git
-    env.sleep = lambda seconds: None
-    return git
-
-
-def _ok():
-    return SimpleNamespace(returncode=0, stdout="", stderr="")
-
-
 def _locked():
-    return SimpleNamespace(
-        returncode=128,
-        stdout="",
-        stderr="fatal: Unable to create '/w/.git/index.lock': File exists.\n",
-    )
+    return done(128, stderr="fatal: Unable to create '/w/.git/index.lock': File exists.\n")
 
 
 def test_attach_commits_the_item_with_the_first_eight_characters_of_the_id(env):
     write_layout(env)
     write_item(env.items_dir, "kube")
-    git = _fake_git(env, _ok(), _ok())
+    git = fake_git(env, done(), done())
     sid = "0123456789abcdef"
     assert run(env, "attach", "kube", "--session", sid) == (
         0,
@@ -287,19 +236,19 @@ def test_attach_commits_the_item_with_the_first_eight_characters_of_the_id(env):
 def test_attach_with_no_commit_never_touches_git(env):
     write_layout(env)
     write_item(env.items_dir, "kube")
-    env.git = lambda: (_ for _ in ()).throw(AssertionError("git must not run"))
+    forbid_git(env)
     assert run(env, "attach", "kube", "--session", "s1", "--no-commit")[0] == 0
 
 
 def test_attach_reports_a_failed_commit_after_writing_the_link(env):
     write_layout(env)
     write_item(env.items_dir, "kube")
-    _fake_git(env, SimpleNamespace(returncode=128, stdout="", stderr="fatal: nope\n"))
+    fake_git(env, done(128, stderr="fatal: nope\n"))
     assert run(env, "attach", "kube", "--session", "s1") == (
         1,
         "attached s1 to gitops/kube\ngit add failed:\nfatal: nope\n",
     )
-    assert _tsv(env) == _link("s1")
+    assert tsv(env) == link_line("s1")
 
 
 @pytest.mark.skipif(GIT is None, reason="git required")
@@ -308,13 +257,13 @@ def test_attach_commits_only_the_item_in_a_real_repo(git_worklog):
     write_item(env.items_dir, "kube", updated="2026-11-01")
     write_item(env.items_dir, "other")
     (env.worklog_dir / "staged.txt").write_text("from another session")
-    _git_out(env, "add", "staged.txt")
+    git_out(env, "add", "staged.txt")
     assert run(env, "attach", "kube", "--session", "abcdef0123")[0] == 0
-    assert _git_out(env, "log", "-1", "--format=%s") == (
+    assert git_out(env, "log", "-1", "--format=%s") == (
         "chore(gitops/kube): attach session abcdef01\n"
     )
-    assert _git_out(env, "status", "--porcelain") == "A  staged.txt\n?? items/\n"
-    assert _git_out(env, "show", "--name-only", "--format=") == "sessions.tsv\n"
+    assert git_out(env, "status", "--porcelain") == "A  staged.txt\n?? items/\n"
+    assert git_out(env, "show", "--name-only", "--format=") == "sessions.tsv\n"
 
 
 def test_attach_warns_about_other_broken_items_and_still_attaches(env):
@@ -326,7 +275,7 @@ def test_attach_warns_about_other_broken_items_and_still_attaches(env):
         "warning: 1 broken item file ignored: gitops/bad; run `worklog check`\n"
         "attached s1 to gitops/kube\n",
     )
-    assert _tsv(env) == _link("s1")
+    assert tsv(env) == link_line("s1")
 
 
 def test_attach_to_a_broken_target_exits_2_with_its_reason_and_changes_nothing(env):
@@ -734,7 +683,7 @@ def test_close_moves_the_folder_along_and_lists_branches_to_clean_up(env):
 def test_close_commits_the_move_with_the_default_or_given_message(env):
     write_layout(env)
     write_item(env.items_dir, "kube")
-    git = _fake_git(env, _ok(), _ok())
+    git = fake_git(env, done(), done())
     code, out = run(env, "close", "kube")
     assert code == 0
     assert out.endswith("chore(gitops/kube): close\n")
@@ -749,7 +698,7 @@ def test_close_commits_the_move_with_the_default_or_given_message(env):
 def test_close_takes_the_given_commit_message(env):
     write_layout(env)
     write_item(env.items_dir, "kube")
-    git = _fake_git(env, _ok(), _ok())
+    git = fake_git(env, done(), done())
     run(env, "close", "gitops/kube", "--message", "pr merged")
     assert git.calls[1][1][2] == "chore(gitops/kube): pr merged"
 
@@ -791,27 +740,27 @@ def test_close_commit_in_a_real_repo_commits_both_layouts_of_the_item_and_leaves
     (env.items_dir / "gitops" / "kube").mkdir()
     (env.items_dir / "gitops" / "kube" / "n.md").write_text("n")
     write_item(env.items_dir, "other")
-    _git_out(env, "add", "items/gitops/kube.md", "items/gitops/kube")
-    _git_out(env, "-c", "user.name=t", "-c", "user.email=t@e", "commit", "-qm", "init")
+    git_out(env, "add", "items/gitops/kube.md", "items/gitops/kube")
+    git_out(env, "-c", "user.name=t", "-c", "user.email=t@e", "commit", "-qm", "init")
     code, _ = run(env, "close", "kube")
     assert code == 0
-    assert _git_out(env, "show", "--name-only", "--no-renames", "--format=%s") == (
+    assert git_out(env, "show", "--name-only", "--no-renames", "--format=%s") == (
         "chore(gitops/kube): close\n\n"
         "items/_done/gitops/kube.md\nitems/_done/gitops/kube/n.md\n"
         "items/gitops/kube.md\nitems/gitops/kube/n.md\n"
     )
-    assert _git_out(env, "status", "--porcelain", "-uall") == "?? items/gitops/other.md\n"
+    assert git_out(env, "status", "--porcelain", "-uall") == "?? items/gitops/other.md\n"
 
 
 @pytest.mark.skipif(GIT is None, reason="git required")
 def test_close_of_an_item_without_a_folder_commits_in_a_real_repo(git_worklog):
     env = git_worklog
     write_item(env.items_dir, "kube")
-    _git_out(env, "add", "items")
-    _git_out(env, "-c", "user.name=t", "-c", "user.email=t@e", "commit", "-qm", "init")
+    git_out(env, "add", "items")
+    git_out(env, "-c", "user.name=t", "-c", "user.email=t@e", "commit", "-qm", "init")
     assert run(env, "close", "kube")[0] == 0
-    assert _git_out(env, "status", "--porcelain") == ""
-    assert _git_out(env, "ls-files") == "items/_done/gitops/kube.md\n"
+    assert git_out(env, "status", "--porcelain") == ""
+    assert git_out(env, "ls-files") == "items/_done/gitops/kube.md\n"
 
 
 def test_check_flags_a_done_item_that_still_sits_among_the_open_ones(env):
@@ -896,17 +845,6 @@ def test_rewrite_paths_with_no_moves_in_the_layout_changes_nothing(env):
 
 
 # ------------------------------------------------------------ session-start
-
-
-def hook(env, event):
-    out = io.StringIO()
-    code = main(
-        ["session-start"],
-        env,
-        io.StringIO(event if isinstance(event, str) else json.dumps(event)),
-        out,
-    )
-    return code, out.getvalue()
 
 
 def test_session_start_prints_the_context_as_hook_json(env):
@@ -1166,22 +1104,6 @@ def test_check_fails_cleanly_when_ado_is_unreachable(env):
 
 WI_URL = "https://ado.example.com/DefaultCollection/_apis/wit/workitems"
 PR_URL = "https://ado.example.com/DefaultCollection/_apis/git/pullrequests/{}"
-DIGEST_NOW = dt.datetime(2026, 11, 24, 6, 2)
-
-
-class _RoutedAdo:
-    """Strict: answers each URL once from its table and fails on any other request."""
-
-    def __init__(self, routes):
-        self.routes = dict(routes)
-        self.calls = []
-
-    def get(self, url, params, timeout):
-        self.calls.append(url)
-        if url not in self.routes:
-            raise AssertionError(f"unexpected request {url}")
-        status, payload = self.routes.pop(url)
-        return SimpleNamespace(status_code=status, json=lambda: payload)
 
 
 def _wi(i, state):
@@ -1206,7 +1128,7 @@ def _ado_env(env, session_factory):
 def test_check_reports_completed_and_abandoned_prs_of_open_items_after_work_items(env):
     write_item(env.items_dir, "rollout", status="waiting", extra="work: [7]\nprs: [11, 12, 13]\n")
     write_item(env.items_dir, "shelf", status="parked", extra="revisit: 2026-12-30\nprs: [14]\n")
-    session = _RoutedAdo(
+    session = RoutedSession(
         {
             WI_URL: (200, {"value": [_wi(7, "In Progress")]}),
             PR_URL.format(11): (200, {"status": "completed"}),
@@ -1225,7 +1147,7 @@ def test_check_reports_completed_and_abandoned_prs_of_open_items_after_work_item
 
 def test_check_still_fails_when_a_pr_lookup_fails(env):
     write_item(env.items_dir, "rollout", extra="prs: [11]\n")
-    session = _RoutedAdo({PR_URL.format(11): (500, {})})
+    session = RoutedSession({PR_URL.format(11): (500, {})})
     assert run(_ado_env(env, lambda name: session), "check") == (
         2,
         "error: pull request 11 lookup failed with HTTP 500\n",
@@ -1263,7 +1185,7 @@ def _digest_items(env):
 
 def test_digest_writes_the_full_check_grouped_by_item_to_the_state_dir(env):
     _digest_items(env)
-    session = _RoutedAdo(
+    session = RoutedSession(
         {
             WI_URL: (200, {"value": [_wi(7, "Done")]}),
             PR_URL.format(11): (200, {"status": "completed"}),
@@ -1288,7 +1210,7 @@ def test_digest_counts_every_kind_of_local_finding(env):
     write_item(env.items_dir, "shipped", status="done")
     _session_note(env, "s9", "2026-11-23T10:00:00Z")
     _working_session(env, "eeeeeeee5", str(env.home / "src" / "gitops"))
-    session = _RoutedAdo({WI_URL: (200, {"value": [_wi(7, "In Progress")]})})
+    session = RoutedSession({WI_URL: (200, {"value": [_wi(7, "In Progress")]})})
     code, out = run(_ado_env(env, lambda name: session), "digest")
     assert (code, out.split("; findings: ")[1]) == (
         0,
@@ -1300,7 +1222,7 @@ def test_digest_counts_every_kind_of_local_finding(env):
 def test_digest_names_the_prs_over_the_lookup_limit(env, monkeypatch):
     monkeypatch.setattr("worklog.lookups.MAX_LOOKUPS", 1)
     write_item(env.items_dir, "rollout", extra="prs: [11, 12]\n")
-    session = _RoutedAdo({PR_URL.format(11): (200, {"status": "active"})})
+    session = RoutedSession({PR_URL.format(11): (200, {"status": "active"})})
     assert run(_ado_env(env, lambda name: session), "digest")[0] == 0
     lines = (env.worklog_dir / ".state" / "digest.md").read_text(encoding="utf-8").splitlines()
     assert (lines[3], lines[-1]) == (
@@ -1311,7 +1233,7 @@ def test_digest_names_the_prs_over_the_lookup_limit(env, monkeypatch):
 
 def test_digest_replaces_the_digest_of_an_earlier_run(env):
     _write_digest(env, "old digest\n")
-    assert run(_ado_env(env, lambda name: _RoutedAdo({})), "digest")[0] == 0
+    assert run(_ado_env(env, lambda name: RoutedSession({})), "digest")[0] == 0
     assert (
         (env.worklog_dir / ".state" / "digest.md")
         .read_text(encoding="utf-8")
@@ -1330,7 +1252,7 @@ def test_env_defaults_to_the_real_sleep_and_clock(env):
 
 def test_digest_overwrites_the_previous_digest_through_the_atomic_writer(env):
     writes = []
-    digest_env = _ado_env(env, lambda name: _RoutedAdo({}))
+    digest_env = _ado_env(env, lambda name: RoutedSession({}))
     digest_env.write_file = lambda path, text: writes.append((path, text))
     assert run(digest_env, "digest")[0] == 0
     assert writes == [
@@ -1387,7 +1309,7 @@ def test_digest_records_a_failed_local_check_and_still_runs_the_ado_part(env):
     write_item(env.items_dir, "rollout", extra="prs: [11]\n")
     bad = env.claude_dir / "projects" / "-p" / "s.jsonl"
     bad.mkdir(parents=True)
-    session = _RoutedAdo({PR_URL.format(11): (200, {"status": "completed"})})
+    session = RoutedSession({PR_URL.format(11): (200, {"status": "completed"})})
     code, _ = run(_ado_env(env, lambda name: session), "digest")
     lines = (env.worklog_dir / ".state" / "digest.md").read_text(encoding="utf-8").splitlines()
     assert code == 0
@@ -1414,7 +1336,7 @@ def _open_error(path):
 
 
 def test_digest_fails_only_when_the_digest_cannot_be_written(env):
-    digest_env = _ado_env(env, lambda name: _RoutedAdo({}))
+    digest_env = _ado_env(env, lambda name: RoutedSession({}))
 
     def refuse(path, text):
         raise PermissionError(f"cannot write {path.name}")
@@ -2107,33 +2029,6 @@ def test_run_gives_the_commands_the_real_home_so_tilde_paths_are_rewritten(
 # ------------------------------------------------------------------ commit
 
 
-def isolate_git(monkeypatch):
-    """Git without the user's config and hooks, with a fixed identity."""
-    for key, value in {
-        "GIT_CONFIG_GLOBAL": os.devnull,
-        "GIT_CONFIG_NOSYSTEM": "1",
-        "GIT_AUTHOR_NAME": "T",
-        "GIT_AUTHOR_EMAIL": "t@example.com",
-        "GIT_COMMITTER_NAME": "T",
-        "GIT_COMMITTER_EMAIL": "t@example.com",
-    }.items():
-        monkeypatch.setenv(key, value)
-
-
-@pytest.fixture
-def git_worklog(env, monkeypatch):
-    """The env's worklog dir as a git repo, isolated from the user's git config and hooks."""
-    isolate_git(monkeypatch)
-    subprocess.run([GIT, "-C", str(env.worklog_dir), "init", "-q", "-b", "main"], check=True)
-    return env
-
-
-def _git_out(env, *args):
-    return subprocess.run(
-        [GIT, "-C", str(env.worklog_dir), *args], check=True, capture_output=True, text=True
-    ).stdout
-
-
 @pytest.mark.skipif(GIT is None, reason="git required")
 def test_commit_stages_the_item_and_its_folder_and_names_it_in_the_scope(git_worklog):
     env = git_worklog
@@ -2142,14 +2037,14 @@ def test_commit_stages_the_item_and_its_folder_and_names_it_in_the_scope(git_wor
     (env.items_dir / "gitops" / "kube" / "notes.md").write_text("n")
     write_item(env.items_dir, "other")
     (env.worklog_dir / "staged.txt").write_text("from another session")
-    _git_out(env, "add", "staged.txt")
+    git_out(env, "add", "staged.txt")
     code, out = run(env, "commit", "kube", "pr 19062 merged")
     assert (code, out) == (0, "chore(gitops/kube): pr 19062 merged\n")
-    assert _git_out(env, "log", "-1", "--format=%s") == "chore(gitops/kube): pr 19062 merged\n"
-    assert _git_out(env, "show", "--name-only", "--format=") == (
+    assert git_out(env, "log", "-1", "--format=%s") == "chore(gitops/kube): pr 19062 merged\n"
+    assert git_out(env, "show", "--name-only", "--format=") == (
         "items/gitops/kube.md\nitems/gitops/kube/notes.md\n"
     )
-    assert _git_out(env, "status", "--porcelain") == "A  staged.txt\n?? items/gitops/other.md\n"
+    assert git_out(env, "status", "--porcelain") == "A  staged.txt\n?? items/gitops/other.md\n"
 
 
 @pytest.mark.skipif(GIT is None, reason="git required")
@@ -2160,7 +2055,7 @@ def test_commit_takes_the_type_and_a_group_slug_reference(git_worklog):
         0,
         "docs(gitops/kube): record the gotcha\n",
     )
-    assert _git_out(env, "show", "--name-only", "--format=") == "items/gitops/kube.md\n"
+    assert git_out(env, "show", "--name-only", "--format=") == "items/gitops/kube.md\n"
 
 
 @pytest.mark.skipif(GIT is None, reason="git required")
@@ -2173,7 +2068,7 @@ def test_commit_with_nothing_changed_exits_1_with_gits_reason(git_worklog):
     assert out.startswith("git commit failed:\n")
     assert "nothing to commit" in out
     assert out.endswith("clean\n") and not out.endswith("\n\n")
-    assert _git_out(env, "log", "--format=%s") == "chore(gitops/kube): first\n"
+    assert git_out(env, "log", "--format=%s") == "chore(gitops/kube): first\n"
 
 
 @pytest.mark.skipif(GIT is None, reason="git required")
@@ -2196,7 +2091,7 @@ def test_commit_accepts_a_header_of_exactly_100_characters(git_worklog):
 
 def test_commit_retries_while_another_process_holds_the_index_lock(env):
     write_item(env.items_dir, "kube")
-    git = _fake_git(env, _locked(), _ok(), _locked(), _locked(), _ok())
+    git = fake_git(env, _locked(), done(), _locked(), _locked(), done())
     naps = []
     env.sleep = naps.append
     assert run(env, "commit", "kube", "x") == (0, "chore(gitops/kube): x\n")
@@ -2206,7 +2101,7 @@ def test_commit_retries_while_another_process_holds_the_index_lock(env):
 
 def test_commit_gives_up_after_five_locked_attempts_with_gits_message(env):
     write_item(env.items_dir, "kube")
-    _fake_git(env, *[_locked() for _ in range(5)])
+    fake_git(env, *[_locked() for _ in range(5)])
     assert run(env, "commit", "kube", "x") == (
         1,
         "git add failed:\nfatal: Unable to create '/w/.git/index.lock': File exists.\n",
@@ -2216,7 +2111,7 @@ def test_commit_gives_up_after_five_locked_attempts_with_gits_message(env):
 def test_commit_warns_about_other_broken_items_and_still_commits_the_target(env):
     write_item(env.items_dir, "kube")
     (env.items_dir / "gitops" / "bad.md").write_text("no frontmatter\n")
-    _fake_git(env, _ok(), _ok())
+    fake_git(env, done(), done())
     assert run(env, "commit", "kube", "x") == (
         0,
         "warning: 1 broken item file ignored: gitops/bad; run `worklog check`\n"
@@ -2228,7 +2123,7 @@ def test_commit_of_a_broken_target_exits_2_with_its_reason_before_touching_git(e
     bad = env.items_dir / "gitops" / "bad.md"
     bad.parent.mkdir(parents=True)
     bad.write_text("no frontmatter\n")
-    env.git = lambda: (_ for _ in ()).throw(AssertionError("git must not run"))
+    forbid_git(env)
     assert run(env, "commit", "bad", "x") == (2, f"error: {bad}: must start with a '---' line\n")
 
 
@@ -2260,34 +2155,6 @@ def test_commit_rejects_an_unknown_type(env, capsys):
 
 
 # -------------------------------------------------------------------- stop
-
-SID = "0f3c9a2e-1111-4222-8333-444455556666"
-TS = "2026-11-24T10:00:00Z"
-
-
-def _tool_record(tool_uses, **extra):
-    content = [{"type": "tool_use"}] * tool_uses
-    return {"type": "assistant", "timestamp": TS, "message": {"content": content}, **extra}
-
-
-def _stop_transcript(env, tool_uses, *records):
-    path = env.claude_dir / "projects" / "-src-gitops" / f"{SID}.jsonl"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("\n".join(jsonl(_tool_record(tool_uses), *records)) + "\n", encoding="utf-8")
-    return str(path)
-
-
-def stop_hook(env, event):
-    return run(env, "stop", stdin=event if isinstance(event, str) else json.dumps(event))
-
-
-def _stop_event(env, tool_uses=20, *records, **extra):
-    return {
-        "session_id": SID,
-        "cwd": str(env.home / "src" / "gitops"),
-        "transcript_path": _stop_transcript(env, tool_uses, *records),
-        **extra,
-    }
 
 
 def _ledger(env):
@@ -2332,7 +2199,7 @@ REMINDER = (
 
 def test_stop_holds_an_unattached_working_session_once_and_records_it_in_the_ledger(env):
     write_layout(env)
-    event = _stop_event(env)
+    event = stop_event(env)
     code, out = stop_hook(env, event)
     assert code == 0
     cli_path = "worklog"
@@ -2350,7 +2217,7 @@ def test_stop_adds_one_warning_about_broken_items_to_its_reminder(env):
     write_layout(env)
     (env.items_dir / "gitops").mkdir()
     (env.items_dir / "gitops" / "bad.md").write_text("no frontmatter")
-    code, out = stop_hook(env, _stop_event(env))
+    code, out = stop_hook(env, stop_event(env))
     assert code == 0
     assert json.loads(out)["reason"].endswith(
         "Then end the turn. warning: 1 broken item file ignored: gitops/bad; run `worklog check`"
@@ -2361,12 +2228,12 @@ def test_stop_stays_silent_when_only_broken_items_stand_in_its_way(env):
     write_layout(env)
     (env.items_dir / "gitops").mkdir()
     (env.items_dir / "gitops" / "bad.md").write_text("no frontmatter")
-    assert stop_hook(env, _stop_event(env, 19)) == (0, "")
+    assert stop_hook(env, stop_event(env, 19)) == (0, "")
 
 
 def test_stop_reads_a_transcript_with_invalid_utf8_and_still_reminds(env):
     write_layout(env)
-    event = _stop_event(env)
+    event = stop_event(env)
     with open(event["transcript_path"], "ab") as transcript:
         transcript.write(b"\xff\xfe broken line\n")
     assert json.loads(stop_hook(env, event)[1])["decision"] == "block"
@@ -2378,13 +2245,13 @@ def test_stop_reminds_a_new_session_when_others_were_reminded_before(env):
     reminded = env.worklog_dir / ".state" / "reminded"
     reminded.mkdir(parents=True)
     (reminded / "another-session-id").touch()
-    assert json.loads(stop_hook(env, _stop_event(env))[1])["decision"] == "block"
+    assert json.loads(stop_hook(env, stop_event(env))[1])["decision"] == "block"
     assert sorted(p.name for p in reminded.iterdir()) == [SID, "another-session-id"]
 
 
 def test_stop_lets_a_short_session_end_and_only_records_it(env):
     write_layout(env)
-    event = _stop_event(env, 19)
+    event = stop_event(env, 19)
     assert stop_hook(env, event) == (0, "")
     assert stop_hook(env, event) == (0, "")
     assert _ledger(env) == [_ledger_record(tool_uses=19, offset=_size(event))]
@@ -2393,10 +2260,10 @@ def test_stop_lets_a_short_session_end_and_only_records_it(env):
 
 def test_stop_reads_only_what_the_transcript_gained_since_the_last_turn(env):
     write_layout(env)
-    event = _stop_event(env, 5, _pr_record())
+    event = stop_event(env, 5, _pr_record())
     stop_hook(env, event)
     first = _size(event)
-    later = _tool_record(3, timestamp="2026-11-24T11:00:00Z", cwd="/r/app", gitBranch="feat/x")
+    later = tool_record(3, timestamp="2026-11-24T11:00:00Z", cwd="/r/app", gitBranch="feat/x")
     with open(event["transcript_path"], "a", encoding="utf-8", newline="") as transcript:
         transcript.write(json.dumps(later) + "\n" + '{"type": "assistant", "timest')
     stop_hook(env, event)
@@ -2420,7 +2287,7 @@ def test_stop_starts_over_when_the_transcript_got_shorter(env):
     ledger.parent.mkdir(parents=True)
     stale = _ledger_record(work_items=[117532], tool_uses=50, offset=10**6)
     ledger.write_text(json.dumps(stale) + "\n")
-    event = _stop_event(env, 4)
+    event = stop_event(env, 4)
     assert stop_hook(env, event) == (0, "")
     assert _ledger(env)[-1] == _ledger_record(tool_uses=4, offset=_size(event))
 
@@ -2431,7 +2298,7 @@ def test_stop_compacts_a_ledger_full_of_superseded_lines(env):
     ledger.parent.mkdir(parents=True)
     other = {"session_id": "other", "tool_uses": 1}
     ledger.write_text((json.dumps(other) + "\n") * 53 + "not json\n")
-    event = _stop_event(env, 2)
+    event = stop_event(env, 2)
     stop_hook(env, event)
     assert _ledger(env) == [
         _ledger_record(session_id="other", project="", last_active="", started="", tool_uses=1),
@@ -2454,7 +2321,7 @@ def test_stop_compaction_keeps_a_line_another_session_appended_while_it_read_its
         return real_read_from(path, offset)
 
     monkeypatch.setattr(hook_cmds, "read_from", read_while_another_session_appends)
-    event = _stop_event(env, 2)
+    event = stop_event(env, 2)
     stop_hook(env, event)
     records = {r["session_id"]: r["tool_uses"] for r in _ledger(env)}
     assert (len(_ledger(env)), records) == (3, {"other": 1, "late": 7, SID: 2})
@@ -2465,7 +2332,7 @@ def test_stop_appends_while_the_ledger_has_few_superseded_lines(env):
     ledger = env.worklog_dir / ".state" / "ledger.jsonl"
     ledger.parent.mkdir(parents=True)
     ledger.write_text((json.dumps({"session_id": "other"}) + "\n") * 53)
-    stop_hook(env, _stop_event(env, 2))
+    stop_hook(env, stop_event(env, 2))
     assert len(_ledger(env)) == 54
 
 
@@ -2473,7 +2340,7 @@ BRANCH_EXTRA = "repos: [app-manifests@feat/x]\n"
 
 
 def _branch_record():
-    return _tool_record(1, cwd="/s/gitops/worktrees/app-manifests--x", gitBranch="feat/x")
+    return tool_record(1, cwd="/s/gitops/worktrees/app-manifests--x", gitBranch="feat/x")
 
 
 def _matching_item(env, slug="kube", extra="prs: [19062]\n"):
@@ -2483,8 +2350,8 @@ def _matching_item(env, slug="kube", extra="prs: [19062]\n"):
 def test_stop_attaches_a_session_to_its_one_matching_item_and_commits_it(env):
     write_layout(env)
     _matching_item(env, extra=BRANCH_EXTRA)
-    git = _fake_git(env, _ok(), _ok())
-    code, out = stop_hook(env, _stop_event(env, 20, _branch_record()))
+    git = fake_git(env, done(), done())
+    code, out = stop_hook(env, stop_event(env, 20, _branch_record()))
     assert code == 0
     assert json.loads(out) == {
         "systemMessage": (
@@ -2492,7 +2359,7 @@ def test_stop_attaches_a_session_to_its_one_matching_item_and_commits_it(env):
             "demonstrably worked on."
         )
     }
-    assert _tsv(env) == _link(SID)
+    assert tsv(env) == link_line(SID)
     assert git.calls[1][1] == [
         "commit",
         "-m",
@@ -2506,20 +2373,20 @@ def test_stop_attaches_a_session_to_its_one_matching_item_and_commits_it(env):
 def test_stop_attaches_by_branch_even_after_it_reminded(env):
     write_layout(env)
     _matching_item(env, extra=BRANCH_EXTRA)
-    _fake_git(env, _ok(), _ok())
+    fake_git(env, done(), done())
     marker = env.worklog_dir / ".state" / "reminded" / SID
     marker.parent.mkdir(parents=True)
     marker.touch()
-    event = _stop_event(env, 20, _branch_record())
+    event = stop_event(env, 20, _branch_record())
     assert "systemMessage" in json.loads(stop_hook(env, event)[1])
-    assert _tsv(env) == _link(SID)
+    assert tsv(env) == link_line(SID)
 
 
 def test_stop_reports_a_failed_commit_of_an_auto_attach_and_lets_the_turn_end(env):
     write_layout(env)
     _matching_item(env, extra=BRANCH_EXTRA)
-    _fake_git(env, SimpleNamespace(returncode=128, stdout="", stderr="fatal: nope\n"))
-    code, out = stop_hook(env, _stop_event(env, 20, _branch_record()))
+    fake_git(env, done(128, stderr="fatal: nope\n"))
+    code, out = stop_hook(env, stop_event(env, 20, _branch_record()))
     assert (code, json.loads(out)) == (
         0,
         {
@@ -2529,14 +2396,14 @@ def test_stop_reports_a_failed_commit_of_an_auto_attach_and_lets_the_turn_end(en
             )
         },
     )
-    assert _tsv(env) == _link(SID)
+    assert tsv(env) == link_line(SID)
 
 
 def test_stop_lists_the_candidates_when_several_items_match(env):
     write_layout(env)
     _matching_item(env, "a")
     _matching_item(env, "b")
-    reason = json.loads(stop_hook(env, _stop_event(env, 20, _pr_record()))[1])["reason"]
+    reason = json.loads(stop_hook(env, stop_event(env, 20, _pr_record()))[1])["reason"]
     assert reason.endswith(
         "Then end the turn. Candidates (shared work items, PRs or branches): gitops/a, gitops/b."
     )
@@ -2546,20 +2413,20 @@ def test_stop_lets_an_attached_session_end_without_reading_its_transcript(env):
     write_layout(env)
     write_item(env.items_dir, "kube")
     link(env, "kube", SID)
-    assert stop_hook(env, _stop_event(env)) == (0, "")
+    assert stop_hook(env, stop_event(env)) == (0, "")
     assert not (env.worklog_dir / ".state").exists()
 
 
 def test_stop_lets_a_one_off_end_without_reading_its_transcript(env):
     write_layout(env)
     assert run(env, "oneoff", "--session", SID)[0] == 0
-    assert stop_hook(env, _stop_event(env)) == (0, "")
+    assert stop_hook(env, stop_event(env)) == (0, "")
     assert sorted(p.name for p in (env.worklog_dir / ".state").iterdir()) == ["oneoffs.jsonl"]
 
 
 def test_stop_counts_no_tool_calls_without_a_transcript_path(env):
     write_layout(env)
-    event = _stop_event(env)
+    event = stop_event(env)
     del event["transcript_path"]
     assert stop_hook(env, event) == (0, "")
     assert not (env.worklog_dir / ".state").exists()
@@ -2604,7 +2471,7 @@ def test_stop_records_input_that_is_not_a_json_object_and_still_exits_0(env, eve
 
 def test_stop_records_a_missing_layout_and_a_missing_transcript_and_still_exits_0(env):
     env.now = lambda: NOW
-    event = _stop_event(env)
+    event = stop_event(env)
     assert stop_hook(env, event) == (0, "")
     write_layout(env)
     gone = env.home / "gone.jsonl"
@@ -2641,7 +2508,7 @@ def test_stop_never_fails_the_turn_when_git_is_missing_for_an_auto_attach(env):
         raise GitError("git not found on PATH")
 
     env.git = no_git
-    assert stop_hook(env, _stop_event(env, 20, _branch_record())) == (0, "")
+    assert stop_hook(env, stop_event(env, 20, _branch_record())) == (0, "")
 
 
 def test_run_hands_stdin_to_the_stop_hook(env, monkeypatch, capsys):
@@ -2692,7 +2559,7 @@ def _working_session(env, sid, cwd, text="hello"):
     project.mkdir(exist_ok=True)
     records = [
         {"type": "user", "timestamp": TS, "cwd": cwd, "message": {"content": text}},
-        _tool_record(20),
+        tool_record(20),
         {"type": "ai-title", "aiTitle": f"title {sid}"},
     ]
     (project / f"{sid}.jsonl").write_text("\n".join(jsonl(*records)) + "\n")
@@ -2907,7 +2774,7 @@ def test_run_of_precommit_guards_the_repo_git_runs_the_hook_in(git_worklog, monk
     (env.worklog_dir / "items" / "gitops").mkdir()
     (env.worklog_dir / "items" / "gitops" / "a.md").write_text(item_text())
     (env.worklog_dir / "code.py").write_text("x = 1\n")
-    _git_out(env, "add", "-A")
+    git_out(env, "add", "-A")
     monkeypatch.chdir(env.worklog_dir)
     _no_data_dir(monkeypatch, env.home / "elsewhere", "precommit")
     assert cli.run() == 1
@@ -2922,7 +2789,7 @@ def _stage(env, files):
         path = env.worklog_dir / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
-    _git_out(env, "add", "-A")
+    git_out(env, "add", "-A")
 
 
 MIX = (
@@ -2946,15 +2813,12 @@ def test_precommit_allows_code_and_docs_without_items(git_worklog):
 
 
 def test_precommit_asks_the_injected_git_runner_about_the_staged_paths(env):
-    calls = []
-
-    def git(cwd, args):
-        calls.append((cwd, args[:3]))
-        return SimpleNamespace(returncode=0, stdout="README.md\0", stderr="")
-
+    git = FakeGit(lambda cwd, args: done(stdout="README.md\0"))
     env.git = lambda: git
     assert run(env, "precommit") == (0, "")
-    assert calls == [(env.worklog_dir, ["diff", "--cached", "--name-only"])] * 2
+    assert [(cwd, args[:3]) for cwd, args in git.calls] == [
+        (env.worklog_dir, ["diff", "--cached", "--name-only"])
+    ] * 2
 
 
 @NEEDS_GIT
@@ -3013,8 +2877,8 @@ def test_precommit_validates_the_staged_text_not_a_broken_working_tree(git_workl
 def test_precommit_does_not_parse_deleted_items_and_does_not_check_folder_files(git_worklog):
     env = git_worklog
     _stage(env, {"items/gitops/old.md": item_text(), "items/gitops/old/x.txt": "not markdown"})
-    _git_out(env, "commit", "-q", "--no-verify", "-m", "add")
-    _git_out(env, "rm", "-q", "-r", "items/gitops/old.md", "items/gitops/old")
+    git_out(env, "commit", "-q", "--no-verify", "-m", "add")
+    git_out(env, "rm", "-q", "-r", "items/gitops/old.md", "items/gitops/old")
     assert run(env, "precommit") == (0, "")
 
 
@@ -3029,9 +2893,9 @@ def test_precommit_outside_a_repository_exits_2(env):
 def test_attach_to_a_closed_item_links_it_and_commits_sessions_tsv(env):
     write_layout(env)
     write_item(env.items_dir / "_done", "kube", status="done")
-    calls = _fake_git(env, _ok(), _ok()).calls
+    calls = fake_git(env, done(), done()).calls
     assert run(env, "attach", "kube", "--session", SID)[0] == 0
-    assert _tsv(env) == _link(SID)
+    assert tsv(env) == link_line(SID)
     assert not (env.items_dir / "gitops" / "kube.md").exists()
     assert calls[1][1][-1] == "sessions.tsv"
 
@@ -3039,8 +2903,8 @@ def test_attach_to_a_closed_item_links_it_and_commits_sessions_tsv(env):
 def test_stop_never_auto_attaches_to_a_closed_item(env):
     write_layout(env)
     write_item(env.items_dir / "_done", "kube", status="done", extra=BRANCH_EXTRA)
-    env.git = lambda: (_ for _ in ()).throw(AssertionError("no commit expected"))
-    assert stop_hook(env, _stop_event(env, 20, _branch_record()))[0] == 0
+    forbid_git(env)
+    assert stop_hook(env, stop_event(env, 20, _branch_record()))[0] == 0
 
 
 # ------------------------------------------------- attachment beats one-off
@@ -3098,7 +2962,7 @@ def test_oneoff_of_an_attached_session_writes_nothing_because_attachment_wins(en
 def test_check_reports_nothing_for_a_session_both_attached_and_listed_as_one_off(env):
     write_layout(env)
     write_item(env.items_dir, "kube")
-    (env.worklog_dir / "sessions.tsv").write_text(_link(SID))
+    (env.worklog_dir / "sessions.tsv").write_text(link_line(SID))
     (env.worklog_dir / ".state").mkdir()
     (env.worklog_dir / ".state" / "oneoffs.jsonl").write_text(
         f'{{"session_id":"{SID}","reason":"old","recorded":"2026-11-20"}}\n'
@@ -3113,7 +2977,7 @@ def test_stop_treats_an_attached_session_listed_as_one_off_as_attached(env):
     link(env, "kube", SID)
     (env.worklog_dir / ".state").mkdir()
     (env.worklog_dir / ".state" / "oneoffs.jsonl").write_text(f'{{"session_id":"{SID}"}}\n')
-    assert stop_hook(env, _stop_event(env)) == (0, "")
+    assert stop_hook(env, stop_event(env)) == (0, "")
 
 
 def test_stop_auto_attach_cancels_the_one_off_it_finds_for_the_session(env):
@@ -3124,8 +2988,8 @@ def test_stop_auto_attach_cancels_the_one_off_it_finds_for_the_session(env):
         f'{{"session_id":"{SID}","reason":"","recorded":"2026-11-20"}}\n'
         f'{{"session_id":"{SID}","removed":true,"recorded":"2026-11-21"}}\n'
     )
-    _fake_git(env, _ok(), _ok())
-    assert "systemMessage" in json.loads(stop_hook(env, _stop_event(env, 20, _branch_record()))[1])
+    fake_git(env, done(), done())
+    assert "systemMessage" in json.loads(stop_hook(env, stop_event(env, 20, _branch_record()))[1])
     assert _oneoffs_text(env).count("removed") == 1
 
 
@@ -3133,7 +2997,7 @@ def test_stop_auto_attaches_the_item_whose_pr_the_session_created(env):
     env.config = replace(env.config, detect=SCRIPT_DETECT)
     write_layout(env)
     _matching_item(env)
-    _fake_git(env, _ok(), _ok())
+    fake_git(env, done(), done())
     call = {
         "type": "assistant",
         "timestamp": TS,
@@ -3157,16 +3021,16 @@ def test_stop_auto_attaches_the_item_whose_pr_the_session_created(env):
             ]
         },
     }
-    event = _stop_event(env, 20, call, result)
+    event = stop_event(env, 20, call, result)
     assert "systemMessage" in json.loads(stop_hook(env, event)[1])
-    assert _tsv(env) == _link(SID)
+    assert tsv(env) == link_line(SID)
 
 
 def test_stop_only_suggests_an_item_it_shares_a_mentioned_pr_with(env):
     write_layout(env)
     _matching_item(env)
-    env.git = lambda: (_ for _ in ()).throw(AssertionError("no commit expected"))
-    reason = json.loads(stop_hook(env, _stop_event(env, 20, _pr_record()))[1])["reason"]
+    forbid_git(env)
+    reason = json.loads(stop_hook(env, stop_event(env, 20, _pr_record()))[1])["reason"]
     assert reason.endswith("Candidates (shared work items, PRs or branches): gitops/kube.")
     assert not (env.worklog_dir / "sessions.tsv").exists()
 
@@ -3174,8 +3038,8 @@ def test_stop_only_suggests_an_item_it_shares_a_mentioned_pr_with(env):
 def test_stop_never_attaches_a_session_below_twenty_calls_even_on_its_branch(env):
     write_layout(env)
     _matching_item(env, extra=BRANCH_EXTRA)
-    env.git = lambda: (_ for _ in ()).throw(AssertionError("no commit expected"))
-    assert stop_hook(env, _stop_event(env, 18, _branch_record())) == (0, "")
+    forbid_git(env)
+    assert stop_hook(env, stop_event(env, 18, _branch_record())) == (0, "")
     assert not (env.worklog_dir / "sessions.tsv").exists()
 
 
@@ -3198,7 +3062,7 @@ def _forgotten(sid):
 
 def test_digest_writes_digest_json_with_the_structured_findings(env):
     write_item(env.items_dir, "old", updated="2026-11-01")
-    assert run(_ado_env(env, lambda name: _RoutedAdo({})), "digest")[0] == 0
+    assert run(_ado_env(env, lambda name: RoutedSession({})), "digest")[0] == 0
     data = json.loads((env.worklog_dir / ".state" / "digest.json").read_text(encoding="utf-8"))
     assert data["generated"] == "2026-11-24 06:02"
     assert [(f["kind"], f["item"], f["status"]) for f in data["findings"]] == [
@@ -3284,8 +3148,8 @@ def dest(tmp_path):
 def test_backup_writes_an_archive_and_keeps_the_newest_n(git_worklog, dest):
     env = _backup_env(git_worklog)
     write_layout(env)
-    _git_out(env, "add", "layout.yaml")
-    _git_out(env, "commit", "-q", "--no-verify", "-m", "chore: init")
+    git_out(env, "add", "layout.yaml")
+    git_out(env, "commit", "-q", "--no-verify", "-m", "chore: init")
     for day in (1, 2, 3):
         (dest / _old(day)).write_text("old")
     (dest / "notes.txt").write_text("mine")
@@ -3303,8 +3167,8 @@ def test_backup_writes_an_archive_and_keeps_the_newest_n(git_worklog, dest):
 def test_backup_takes_the_destination_from_the_environment_and_keeps_seven(git_worklog, dest):
     env = _backup_env(git_worklog, {"WORKLOG_BACKUP_DIR": str(dest)})
     write_layout(env)
-    _git_out(env, "add", "layout.yaml")
-    _git_out(env, "commit", "-q", "--no-verify", "-m", "chore: init")
+    git_out(env, "add", "layout.yaml")
+    git_out(env, "commit", "-q", "--no-verify", "-m", "chore: init")
     for day in range(1, 9):
         (dest / _old(day)).write_text("old")
     code, out = run(env, "backup")
@@ -3315,15 +3179,10 @@ def test_backup_takes_the_destination_from_the_environment_and_keeps_seven(git_w
 
 def test_backup_dest_option_beats_the_environment(env, dest, tmp_path):
     _backup_env(env, {"WORKLOG_BACKUP_DIR": str(tmp_path / "other")})
-    calls = []
-
-    def git(cwd, args):
-        calls.append(args[:2])
-        return SimpleNamespace(returncode=1, stdout="", stderr="stop")
-
+    git = FakeGit(lambda cwd, args: done(1, stderr="stop"))
     env.git = lambda: git
     code, out = run(env, "backup", "--dest", str(dest))
-    assert (code, out, calls) == (
+    assert (code, out, [args[:2] for _, args in git.calls]) == (
         2,
         f"error: git bundle create failed in {env.worklog_dir}: stop\n",
         [["bundle", "create"]],
@@ -3363,12 +3222,13 @@ def test_backup_prunes_nothing_when_the_bundle_does_not_verify(env, dest):
     _backup_env(env)
     (dest / _old(1)).write_text("old")
 
-    def git(cwd, args):
+    def answer(cwd, args):
         if args[:2] == ["bundle", "create"]:
             Path(args[2]).write_text("bundle")
-            return SimpleNamespace(returncode=0, stdout="", stderr="")
-        return SimpleNamespace(returncode=1, stdout="", stderr="bad bundle\n")
+            return done()
+        return done(1, stderr="bad bundle\n")
 
+    git = FakeGit(answer)
     env.git = lambda: git
     code, out = run(env, "backup", "--dest", str(dest), "--keep", "1")
     assert (code, out) == (
