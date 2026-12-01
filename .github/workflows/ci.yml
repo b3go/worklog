@@ -57,7 +57,7 @@ jobs:
           cache-dependency-glob: requirements-dev.txt
       - run: uv pip install -r requirements-dev.txt
       # The 100 % line and branch bar is fail_under in pyproject.toml.
-      - run: pytest --cov=worklog --cov-branch
+      - run: pytest --cov=worklog --cov-branch --continue-on-collection-errors
 
   commits:
     if: github.event_name == 'pull_request'
