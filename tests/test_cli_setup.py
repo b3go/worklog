@@ -226,10 +226,10 @@ def test_doctor_warns_about_a_cli_off_path_and_unwired_claude_hooks(fresh, monke
     )
 
 
-def _install_plugin(env, plugin_id="worklog@hdi", enabled=True, hooks=WIRED):
+def _install_plugin(env, plugin_id="worklog@team", enabled=True, hooks=WIRED):
     """``plugin_id`` installed under the Claude dir with ``hooks`` as its
     hooks.json, and enabled in settings.json next to the settings' hooks."""
-    install = env.claude_dir / "plugins" / "cache" / "hdi" / "worklog" / "0.1.0"
+    install = env.claude_dir / "plugins" / "cache" / "team" / "worklog" / "0.1.0"
     (install / "hooks").mkdir(parents=True)
     (install / "hooks" / "hooks.json").write_text(hooks)
     installed = {"version": 2, "plugins": {plugin_id: [{"installPath": str(install)}]}}
@@ -245,7 +245,7 @@ def test_doctor_accepts_hooks_wired_by_an_enabled_plugin(fresh, monkeypatch):
     env = _doctor_env(fresh, monkeypatch, settings="{}")
     _install_plugin(env)
     code, out = run(env, "doctor")
-    expected = [*_doctor_ok(env)[:-1], "ok: Claude Code hooks wired by plugin worklog@hdi"]
+    expected = [*_doctor_ok(env)[:-1], "ok: Claude Code hooks wired by plugin worklog@team"]
     assert (code, out.splitlines()) == (0, expected)
 
 
@@ -258,7 +258,7 @@ def test_doctor_warns_when_settings_and_an_enabled_plugin_both_wire_the_hooks(fr
     assert (code, out.splitlines()[-1]) == (
         0,
         "warning: the worklog runs twice on SessionStart, Stop: "
-        f"{settings} and plugin worklog@hdi both wire it; remove the entries from {settings}",
+        f"{settings} and plugin worklog@team both wire it; remove the entries from {settings}",
     )
 
 
@@ -269,10 +269,10 @@ def test_doctor_counts_the_hooks_of_any_install_of_an_enabled_plugin(fresh, monk
     listing = env.claude_dir / "plugins" / "installed_plugins.json"
     data = json.loads(listing.read_text())
     (env.home / "no-hooks").mkdir()
-    data["plugins"]["worklog@hdi"].append({"installPath": str(env.home / "no-hooks")})
+    data["plugins"]["worklog@team"].append({"installPath": str(env.home / "no-hooks")})
     listing.write_text(json.dumps(data))
     assert run(env, "doctor")[1].splitlines()[-1] == (
-        "ok: Claude Code hooks wired by plugin worklog@hdi"
+        "ok: Claude Code hooks wired by plugin worklog@team"
     )
 
 
@@ -282,10 +282,10 @@ def test_doctor_ignores_a_disabled_plugin_and_a_missing_hooks_file(fresh, monkey
     _install_plugin(env, enabled=False)
     assert run(env, "doctor") == (0, "\n".join(_doctor_ok(env)) + "\n")
     (env.claude_dir / "settings.json").write_text(
-        json.dumps({**json.loads(WIRED), "enabledPlugins": {"worklog@hdi": True}})
+        json.dumps({**json.loads(WIRED), "enabledPlugins": {"worklog@team": True}})
     )
     (
-        env.claude_dir / "plugins" / "cache" / "hdi" / "worklog" / "0.1.0" / "hooks" / "hooks.json"
+        env.claude_dir / "plugins" / "cache" / "team" / "worklog" / "0.1.0" / "hooks" / "hooks.json"
     ).unlink()
     assert run(env, "doctor") == (0, "\n".join(_doctor_ok(env)) + "\n")
 

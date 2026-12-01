@@ -199,13 +199,13 @@ def _installed(**plugins):
 
 def test_enabled_plugin_paths_lists_every_install_of_each_enabled_plugin():
     settings = json.dumps(
-        {"enabledPlugins": {"off@m": False, "gone@m": True, "odd@m": True, "worklog@hdi": True}}
+        {"enabledPlugins": {"off@m": False, "gone@m": True, "odd@m": True, "worklog@team": True}}
     )
     installed = _installed(
         **{
-            "worklog@hdi": [
-                {"scope": "user", "installPath": "/c/hdi/worklog/0.1.0"},
-                {"scope": "project", "installPath": "/c/hdi/worklog/0.2.0"},
+            "worklog@team": [
+                {"scope": "user", "installPath": "/c/team/worklog/0.1.0"},
+                {"scope": "project", "installPath": "/c/team/worklog/0.2.0"},
                 "junk",
             ],
             "off@m": [{"installPath": "/c/m/off/1"}],
@@ -213,8 +213,8 @@ def test_enabled_plugin_paths_lists_every_install_of_each_enabled_plugin():
         }
     )
     assert enabled_plugin_paths(settings, installed) == [
-        ("worklog@hdi", Path("/c/hdi/worklog/0.1.0")),
-        ("worklog@hdi", Path("/c/hdi/worklog/0.2.0")),
+        ("worklog@team", Path("/c/team/worklog/0.1.0")),
+        ("worklog@team", Path("/c/team/worklog/0.2.0")),
     ]
 
 
@@ -260,26 +260,26 @@ def test_claude_hook_checks_accept_hooks_wired_in_settings_alone():
 
 
 def test_claude_hook_checks_accept_hooks_wired_by_a_plugin_alone():
-    assert claude_hook_checks(SETTINGS, "{}", {"other@m": set(), "worklog@hdi": BOTH}) == [
-        Check("ok", "Claude Code hooks wired by plugin worklog@hdi")
+    assert claude_hook_checks(SETTINGS, "{}", {"other@m": set(), "worklog@team": BOTH}) == [
+        Check("ok", "Claude Code hooks wired by plugin worklog@team")
     ]
 
 
 def test_claude_hook_checks_accept_events_split_between_settings_and_a_plugin():
     text = _settings(Stop="worklog stop")
-    assert claude_hook_checks(SETTINGS, text, {"worklog@hdi": {"SessionStart"}}) == [
-        Check("ok", f"Claude Code hooks wired in {SETTINGS} and by plugin worklog@hdi")
+    assert claude_hook_checks(SETTINGS, text, {"worklog@team": {"SessionStart"}}) == [
+        Check("ok", f"Claude Code hooks wired in {SETTINGS} and by plugin worklog@team")
     ]
 
 
 def test_claude_hook_checks_warn_when_settings_and_plugins_both_run_the_worklog():
     text = _settings(SessionStart="worklog session-start", Stop="worklog stop")
-    plugins = {"worklog@hdi": BOTH, "old@m": {"Stop"}}
+    plugins = {"worklog@team": BOTH, "old@m": {"Stop"}}
     assert claude_hook_checks(SETTINGS, text, plugins) == [
         Check(
             "warning",
             "the worklog runs twice on SessionStart, Stop: "
-            f"{SETTINGS} and plugin old@m, worklog@hdi both wire it; "
+            f"{SETTINGS} and plugin old@m, worklog@team both wire it; "
             f"remove the entries from {SETTINGS}",
         )
     ]
@@ -287,10 +287,10 @@ def test_claude_hook_checks_warn_when_settings_and_plugins_both_run_the_worklog(
 
 def test_claude_hook_checks_warn_about_a_double_and_a_missing_event_together():
     text = _settings(SessionStart="worklog session-start")
-    assert claude_hook_checks(SETTINGS, text, {"worklog@hdi": {"SessionStart"}}) == [
+    assert claude_hook_checks(SETTINGS, text, {"worklog@team": {"SessionStart"}}) == [
         Check(
             "warning",
-            f"the worklog runs twice on SessionStart: {SETTINGS} and plugin worklog@hdi "
+            f"the worklog runs twice on SessionStart: {SETTINGS} and plugin worklog@team "
             f"both wire it; remove the entries from {SETTINGS}",
         ),
         Check(
