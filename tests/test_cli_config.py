@@ -7,6 +7,7 @@ import urllib.request
 from dataclasses import replace
 from types import SimpleNamespace
 
+import pytest
 from conftest import ado_config, write_item
 from test_cli import (
     DIGEST_NOW,
@@ -362,3 +363,19 @@ def test_run_reads_the_config_from_the_home_config_folder(env, monkeypatch, caps
     monkeypatch.setattr(sys, "argv", ["worklog", "config"])
     assert cli.run() == 0
     assert capsys.readouterr().out.splitlines()[0] == f"# source: {path}"
+
+
+@pytest.mark.parametrize(
+    ("override", "expected"),
+    [(None, ".claude"), ("", ".claude"), ("/srv/cc", "/srv/cc"), ("~/cc", "cc")],
+)
+def test_run_reads_claude_state_from_claude_config_dir(env, monkeypatch, override, expected):
+    seen = []
+    monkeypatch.setenv("WORKLOG_DATA", str(env.worklog_dir))
+    _run(monkeypatch, env, "", "doctor")
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    if override is not None:
+        monkeypatch.setenv("CLAUDE_CONFIG_DIR", override)
+    monkeypatch.setattr(cli, "main", lambda argv, e, stdin, stdout: seen.append((argv, e)) or 0)
+    assert cli.run() == 0
+    assert [(a, e.claude_dir) for a, e in seen] == [(["doctor"], env.home / expected)]

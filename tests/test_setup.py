@@ -8,14 +8,17 @@ from worklog.config import parse_config
 from worklog.setup import (
     PRE_COMMIT_HOOK,
     Check,
+    claude_config_dir,
     claude_hook_checks,
     claude_hooks_snippet,
     enabled_plugin_paths,
     exit_code,
     gitignore_text,
     hook_kind,
+    manifest_hooks,
     missing_claude_hooks,
     plugin_events,
+    plugin_folder_problems,
     starter_config,
     tracker_checks,
 )
@@ -203,8 +206,6 @@ def test_enabled_plugin_paths_lists_every_install_of_each_enabled_plugin():
             "worklog@hdi": [
                 {"scope": "user", "installPath": "/c/hdi/worklog/0.1.0"},
                 {"scope": "project", "installPath": "/c/hdi/worklog/0.2.0"},
-                {"scope": "local", "installPath": ""},
-                {"scope": "local"},
                 "junk",
             ],
             "off@m": [{"installPath": "/c/m/off/1"}],
@@ -215,6 +216,20 @@ def test_enabled_plugin_paths_lists_every_install_of_each_enabled_plugin():
         ("worklog@hdi", Path("/c/hdi/worklog/0.1.0")),
         ("worklog@hdi", Path("/c/hdi/worklog/0.2.0")),
     ]
+
+
+def test_enabled_plugin_paths_skips_a_non_object_install_and_goes_on():
+    settings = '{"enabledPlugins": {"w@m": true}}'
+    installed = _installed(**{"w@m": ["junk", {"installPath": "/p"}]})
+    assert enabled_plugin_paths(settings, installed) == [("w@m", Path("/p"))]
+
+
+def test_enabled_plugin_paths_gives_none_for_an_install_without_a_usable_path():
+    settings = '{"enabledPlugins": {"w@m": true}}'
+    installed = _installed(
+        **{"w@m": [{"scope": "local", "installPath": ""}, {"scope": "x"}, {"installPath": 3}]}
+    )
+    assert enabled_plugin_paths(settings, installed) == [("w@m", None)] * 3
 
 
 @pytest.mark.parametrize(
@@ -330,3 +345,72 @@ def test_a_check_line_is_its_level_and_text():
 )
 def test_exit_code_fails_only_on_an_error(levels, code):
     assert exit_code([Check(level, "t") for level in levels]) == code
+
+
+@pytest.mark.parametrize(
+    ("environ", "expected"),
+    [
+        ({}, Path("/home/u/.claude")),
+        ({"CLAUDE_CONFIG_DIR": ""}, Path("/home/u/.claude")),
+        ({"CLAUDE_CONFIG_DIR": "/srv/claude"}, Path("/srv/claude")),
+        ({"CLAUDE_CONFIG_DIR": "~/cc"}, Path("/home/u/cc")),
+        ({"CLAUDE_CONFIG_DIR": "~other"}, Path("~other")),
+        ({"CLAUDE_CONFIG_DIR": "rel/cc"}, Path("rel/cc")),
+    ],
+)
+def test_claude_config_dir_honours_the_override_else_dot_claude(environ, expected):
+    assert claude_config_dir(environ, HOME) == expected
+
+
+def _manifest(hooks):
+    return json.dumps({"name": "w", "hooks": hooks})
+
+
+INLINE = {"Stop": [{"hooks": [{"type": "command", "command": "worklog stop"}]}]}
+OTHER = {"Stop": [{"hooks": [{"type": "command", "command": "other stop"}]}]}
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (_manifest(INLINE), ({"Stop"}, [])),
+        (_manifest(OTHER), (set(), [])),
+        (_manifest("./config/hooks.json"), (set(), ["./config/hooks.json"])),
+        (
+            _manifest(["./a.json", INLINE, "./b/c.json", OTHER]),
+            ({"Stop"}, ["./a.json", "./b/c.json"]),
+        ),
+        (_manifest([INLINE, INLINE]), ({"Stop"}, [])),
+        # a file path must be ./relative, .json and stay inside the plugin
+        (
+            _manifest(["hooks.json", "/etc/h.json", "./h.txt", "./../h.json", "./a/../h.json"]),
+            (set(), []),
+        ),
+        (_manifest(7), (set(), [])),
+        (_manifest([7, None, ["./x.json"]]), (set(), [])),
+        (_manifest({"hooks": INLINE}), (set(), [])),
+        (json.dumps({"name": "w"}), (set(), [])),
+        ("[]", (set(), [])),
+        ("not json", (set(), [])),
+        ("", (set(), [])),
+        (None, (set(), [])),
+    ],
+)
+def test_manifest_hooks_reads_inline_events_and_safe_hook_file_paths(text, expected):
+    assert manifest_hooks(text) == expected
+
+
+def test_plugin_folder_problems_warn_per_plugin_with_path_or_without():
+    assert plugin_folder_problems([("a@m", Path("/p/a")), ("b@m", None)]) == [
+        Check("warning", "plugin folder missing: hooks will not run: a@m at /p/a"),
+        Check("warning", "plugin folder missing: hooks will not run: b@m has no install path"),
+    ]
+    assert plugin_folder_problems([]) == []
+
+
+def test_claude_hook_checks_add_a_warning_per_missing_plugin_folder():
+    text = _settings(SessionStart="worklog session-start", Stop="worklog stop")
+    assert claude_hook_checks(SETTINGS, text, {}, [("w@m", Path("/gone"))]) == [
+        Check("warning", "plugin folder missing: hooks will not run: w@m at /gone"),
+        Check("ok", f"Claude Code hooks wired in {SETTINGS}"),
+    ]

@@ -268,6 +268,7 @@ def test_doctor_counts_the_hooks_of_any_install_of_an_enabled_plugin(fresh, monk
     _install_plugin(env)
     listing = env.claude_dir / "plugins" / "installed_plugins.json"
     data = json.loads(listing.read_text())
+    (env.home / "no-hooks").mkdir()
     data["plugins"]["worklog@hdi"].append({"installPath": str(env.home / "no-hooks")})
     listing.write_text(json.dumps(data))
     assert run(env, "doctor")[1].splitlines()[-1] == (
@@ -287,6 +288,140 @@ def test_doctor_ignores_a_disabled_plugin_and_a_missing_hooks_file(fresh, monkey
         env.claude_dir / "plugins" / "cache" / "hdi" / "worklog" / "0.1.0" / "hooks" / "hooks.json"
     ).unlink()
     assert run(env, "doctor") == (0, "\n".join(_doctor_ok(env)) + "\n")
+
+
+def _plugin_root(env, tmp_name="src-plugin"):
+    """A plugin folder outside the cache, as a local-directory marketplace
+    install points at, enabled and listed as installed."""
+    root = env.home / tmp_name
+    (root / ".claude-plugin").mkdir(parents=True)
+    installed = {"version": 2, "plugins": {"w@local": [{"installPath": str(root)}]}}
+    (env.claude_dir / "plugins").mkdir(exist_ok=True)
+    (env.claude_dir / "plugins" / "installed_plugins.json").write_text(json.dumps(installed))
+    (env.claude_dir / "settings.json").write_text(json.dumps({"enabledPlugins": {"w@local": True}}))
+    return root
+
+
+INLINE_HOOKS = json.loads(WIRED)["hooks"]
+WIRED_BY_W = "ok: Claude Code hooks wired by plugin w@local"
+
+
+@NEEDS_GIT
+@pytest.mark.parametrize(
+    "declare",
+    [
+        lambda root: {"hooks": INLINE_HOOKS},
+        lambda root: {"hooks": "./config/extra.json"},
+        lambda root: {"hooks": ["./config/extra.json", {"PostToolUse": []}]},
+        lambda root: {"hooks": [{"SessionStart": INLINE_HOOKS["SessionStart"]}, INLINE_HOOKS]},
+    ],
+    ids=["inline", "path", "array-with-path", "array-of-inline"],
+)
+def test_doctor_reads_hooks_declared_in_the_plugin_manifest(fresh, monkeypatch, declare):
+    env = _doctor_env(fresh, monkeypatch, settings="{}")
+    root = _plugin_root(env)
+    (root / "config").mkdir()
+    (root / "config" / "extra.json").write_text(json.dumps({"hooks": INLINE_HOOKS}))
+    manifest = {"name": "w", **declare(root)}
+    (root / ".claude-plugin" / "plugin.json").write_text(json.dumps(manifest))
+    code, out = run(env, "doctor")
+    assert (code, out.splitlines()[-1]) == (0, WIRED_BY_W)
+
+
+@NEEDS_GIT
+def test_doctor_merges_the_manifest_hooks_with_hooks_json(fresh, monkeypatch):
+    env = _doctor_env(fresh, monkeypatch, settings="{}")
+    root = _plugin_root(env)
+    (root / "hooks").mkdir()
+    (root / "hooks" / "hooks.json").write_text(
+        json.dumps({"hooks": {"Stop": INLINE_HOOKS["Stop"]}})
+    )
+    manifest = {"hooks": {"SessionStart": INLINE_HOOKS["SessionStart"]}}
+    (root / ".claude-plugin" / "plugin.json").write_text(json.dumps(manifest))
+    assert run(env, "doctor")[1].splitlines()[-1] == WIRED_BY_W
+
+
+@NEEDS_GIT
+def test_doctor_unions_the_events_of_several_manifest_hook_files(fresh, monkeypatch):
+    env = _doctor_env(fresh, monkeypatch, settings="{}")
+    root = _plugin_root(env)
+    for name, event in (("a", "SessionStart"), ("b", "Stop")):
+        (root / f"{name}.json").write_text(json.dumps({"hooks": {event: INLINE_HOOKS[event]}}))
+    manifest = {"hooks": ["./a.json", "./b.json"]}
+    (root / ".claude-plugin" / "plugin.json").write_text(json.dumps(manifest))
+    assert run(env, "doctor")[1].splitlines()[-1] == WIRED_BY_W
+
+
+@NEEDS_GIT
+def test_doctor_checks_the_installs_after_a_missing_one(fresh, monkeypatch):
+    env = _doctor_env(fresh, monkeypatch, settings="{}")
+    root = _plugin_root(env)
+    (root / ".claude-plugin" / "plugin.json").write_text(json.dumps({"hooks": INLINE_HOOKS}))
+    listing = env.claude_dir / "plugins" / "installed_plugins.json"
+    data = json.loads(listing.read_text())
+    data["plugins"]["w@local"].insert(0, {"installPath": str(env.home / "gone")})
+    listing.write_text(json.dumps(data))
+    assert run(env, "doctor")[1].splitlines()[-2:] == [
+        f"warning: plugin folder missing: hooks will not run: w@local at {env.home / 'gone'}",
+        WIRED_BY_W,
+    ]
+
+
+@NEEDS_GIT
+def test_doctor_ignores_a_manifest_hooks_path_that_leaves_the_plugin(fresh, monkeypatch):
+    env = _doctor_env(fresh, monkeypatch, settings="{}")
+    root = _plugin_root(env)
+    (env.home / "outside.json").write_text(json.dumps({"hooks": INLINE_HOOKS}))
+    manifest = {"hooks": "./../outside.json"}
+    (root / ".claude-plugin" / "plugin.json").write_text(json.dumps(manifest))
+    settings = env.claude_dir / "settings.json"
+    assert (
+        run(env, "doctor")[1]
+        .splitlines()[5]
+        .startswith(f"warning: {settings} does not run the worklog on SessionStart, Stop; add:")
+    )
+
+
+@NEEDS_GIT
+def test_doctor_warns_when_an_enabled_plugin_folder_is_missing(fresh, monkeypatch):
+    env = _doctor_env(fresh, monkeypatch, settings="{}")
+    root = _plugin_root(env)
+    (root / ".claude-plugin").rmdir()
+    root.rmdir()
+    code, out = run(env, "doctor")
+    lines = out.splitlines()
+    assert (code, lines[5]) == (
+        0,
+        f"warning: plugin folder missing: hooks will not run: w@local at {root}",
+    )
+    assert lines[6].startswith(f"warning: {env.claude_dir / 'settings.json'} does not run")
+
+
+@NEEDS_GIT
+def test_doctor_warns_when_an_installed_plugin_records_no_install_path(fresh, monkeypatch):
+    env = _doctor_env(fresh, monkeypatch, settings="{}")
+    _plugin_root(env)
+    (env.claude_dir / "plugins" / "installed_plugins.json").write_text(
+        json.dumps({"plugins": {"w@local": [{"scope": "user"}]}})
+    )
+    assert run(env, "doctor")[1].splitlines()[5] == (
+        "warning: plugin folder missing: hooks will not run: w@local has no install path"
+    )
+
+
+@NEEDS_GIT
+def test_doctor_keeps_the_ok_line_next_to_a_missing_folder_warning(fresh, monkeypatch):
+    env = _doctor_env(fresh, monkeypatch)
+    _plugin_root(env)
+    (env.claude_dir / "settings.json").write_text(
+        json.dumps({**json.loads(WIRED), "enabledPlugins": {"w@local": True}})
+    )
+    (env.home / "src-plugin" / ".claude-plugin").rmdir()
+    (env.home / "src-plugin").rmdir()
+    assert run(env, "doctor")[1].splitlines()[-2:] == [
+        f"warning: plugin folder missing: hooks will not run: w@local at {env.home / 'src-plugin'}",
+        f"ok: Claude Code hooks wired in {env.claude_dir / 'settings.json'}",
+    ]
 
 
 @NEEDS_GIT

@@ -138,11 +138,13 @@ from .setup import (
     PRE_COMMIT_HOOK,
     WARNING,
     Check,
+    claude_config_dir,
     claude_hook_checks,
     enabled_plugin_paths,
     exit_code,
     gitignore_text,
     hook_kind,
+    manifest_hooks,
     plugin_events,
     starter_config,
     tracker_checks,
@@ -1078,10 +1080,25 @@ def _claude_checks(env: Env) -> list[Check]:
     settings_text = _read_state(settings)
     installed = _read_state(env.claude_dir / "plugins" / "installed_plugins.json")
     plugins: dict[str, set[str]] = {}
+    missing: list[tuple[str, Path | None]] = []
     for plugin_id, path in enabled_plugin_paths(settings_text, installed):
-        events = plugin_events(_read_state(path / "hooks" / "hooks.json"))
+        if path is None or not path.is_dir():
+            missing.append((plugin_id, path))
+            continue
+        events = _plugin_hook_events(path)
         plugins[plugin_id] = plugins.get(plugin_id, set()) | events
-    return claude_hook_checks(settings, settings_text, plugins)
+    return claude_hook_checks(settings, settings_text, plugins, missing)
+
+
+def _plugin_hook_events(root: Path) -> set[str]:
+    """The worklog events a plugin wires: its ``hooks/hooks.json`` and what
+    its manifest declares, inline or as hooks files."""
+    events = plugin_events(_read_state(root / "hooks" / "hooks.json"))
+    inline, files = manifest_hooks(_read_state(root / ".claude-plugin" / "plugin.json"))
+    events |= inline
+    for rel in files:
+        events |= plugin_events(_read_state(root / rel))
+    return events
 
 
 def cmd_doctor(env: Env, args: argparse.Namespace, out: TextIO) -> int:
@@ -1240,5 +1257,12 @@ def run() -> int:
         data = _data_dir(argv, config, home)
     except DataDirError as exc:
         return data_dir_failure(argv, str(exc), sys.stdout, sys.stderr)
-    env = Env(data, home / ".claude", home, dt.date.today(), config=config, config_problem=problem)
+    env = Env(
+        data,
+        claude_config_dir(os.environ, home),
+        home,
+        dt.date.today(),
+        config=config,
+        config_problem=problem,
+    )
     return main(argv, env, sys.stdin, sys.stdout)

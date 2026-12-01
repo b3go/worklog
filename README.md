@@ -493,14 +493,27 @@ stop` on Stop, printing the `settings.json` entries to add when not.
 names the user it is logged in as (Azure DevOps `_apis/connectionData`,
 GitHub `/user`).
 
-The hooks count when `~/.claude/settings.json` wires them or an enabled
-plugin does: `doctor` reads `enabledPlugins` in `settings.json`, finds each
-enabled plugin's installs in `~/.claude/plugins/installed_plugins.json`
-and reads the events its `hooks/hooks.json` wires to the worklog (a
-handler that runs `worklog`, a path ending in it or a launcher named
-`worklog...`, followed by `session-start` or `stop`, in shell or exec
-form). An event wired by both runs twice: `doctor` warns and says to
-remove the `settings.json` entries.
+The hooks count when `settings.json` in Claude Code's config dir wires them
+or an enabled plugin does. The config dir is `$CLAUDE_CONFIG_DIR` when set
+(a leading `~/` is expanded), else `~/.claude`; the worklog reads sessions
+and transcripts from there too. `doctor` reads `enabledPlugins` in
+`settings.json`, finds each enabled plugin's installs in
+`plugins/installed_plugins.json` and reads the events they wire to the
+worklog from two places, merged:
+
+- `hooks/hooks.json` under the install path;
+- the `hooks` key of `.claude-plugin/plugin.json`: a `.json` file path
+  (`./` relative, inside the plugin), an inline event map without the
+  `hooks` wrapper, or a list mixing both. A named file wraps its events in
+  `hooks`, like `hooks.json`.
+
+A handler counts when it runs `worklog`, a path ending in it or a launcher
+named `worklog...`, followed by `session-start` or `stop`, in shell or exec
+form. The install path may be a plugin's source folder (a local-directory
+marketplace). When it is missing or not recorded, `doctor` warns `plugin
+folder missing: hooks will not run`. An event wired by both settings and a
+plugin runs twice: `doctor` warns and says to remove the `settings.json`
+entries.
 
 ## Session ledger
 
