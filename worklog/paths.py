@@ -1,0 +1,67 @@
+"""Rewrite paths that point into moved folders."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Mapping
+from pathlib import Path
+
+
+def _longest_prefix(path: str, moves: Mapping[str, str]) -> str:
+    """The longest key of ``moves`` that is ``path`` or a parent of it, else ``""``."""
+    best = ""
+    for old in moves:
+        if (path == old or path.startswith(old + "/")) and len(old) > len(best):
+            best = old
+    return best
+
+
+def remap_path(path: str, moves: Mapping[str, str]) -> str:
+    """Map ``path`` through ``moves`` (old -> new); the longest old prefix wins.
+
+    A prefix only matches whole path components: ``/a/b`` maps ``/a/b`` and
+    ``/a/b/c`` but not ``/a/bc``.
+    """
+    best = _longest_prefix(path, moves)
+    if not best:
+        return path
+    return moves[best] + path[len(best) :]
+
+
+def collapse_path(path: str, moves: Mapping[str, str]) -> str:
+    """Like ``remap_path``, but anything below a moved folder maps to its target."""
+    best = _longest_prefix(path, moves)
+    return moves[best] if best else path
+
+
+def text_pattern(prefixes: list[str], olds: list[str]) -> re.Pattern[str]:
+    """Regex for any ``prefix + old`` that ends at a path-component boundary.
+
+    A trailing ``.`` that ends a sentence still counts as a boundary;
+    ``-``, ``_`` and a ``.`` followed by a word character do not.
+    """
+    prefix_alt = "|".join(re.escape(p) for p in sorted(prefixes, key=len)[::-1])
+    old_alt = "|".join(re.escape(o) for o in sorted(olds, key=len)[::-1])
+    return re.compile(rf"(?P<prefix>{prefix_alt})(?P<old>{old_alt})(?![\w-]|\.\w)")
+
+
+def root_prefixes(root: Path, home: Path) -> list[str]:
+    """Spellings of ``root/`` found in notes: absolute and ``~``-relative."""
+    prefixes = [f"{root}/"]
+    if root.is_relative_to(home):
+        prefixes.append(f"~/{root.relative_to(home)}/")
+    return prefixes
+
+
+def rewrite_text_paths(
+    text: str, root: Path, home: Path, moves: Mapping[str, str]
+) -> tuple[str, int]:
+    """Rewrite ``root``-relative paths in free text; return text and count.
+
+    ``moves`` maps paths relative to ``root`` (``repos/app-manifests``) to
+    their new relative paths (``gitops/app-manifests``).
+    """
+    if not moves:
+        return text, 0
+    pattern = text_pattern(root_prefixes(root, home), list(moves))
+    return pattern.subn(lambda m: m.group("prefix") + moves[m.group("old")], text)
