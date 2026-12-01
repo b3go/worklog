@@ -69,7 +69,7 @@ def test_link_sessions_gives_each_item_its_sessions_in_file_order_once():
     ]
     linked = link_sessions(items, links)
     assert [i.linked for i in linked] == [("s2", "s1"), ()]
-    assert [i.meta for i in linked] == [i.meta for i in items]
+    assert [i.front for i in linked] == [i.front for i in items]
 
 
 def test_link_findings_report_bad_lines_then_each_unknown_item_once():

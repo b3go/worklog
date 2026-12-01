@@ -10,6 +10,7 @@ from .items import (
     OPEN_STATUSES,
     STATE_LINE_LIMIT,
     WIP_LIMIT,
+    Flag,
     Item,
     flag,
     missing_revisit,
@@ -25,7 +26,7 @@ from .transcripts import SessionSummary
 def _attention(item: Item, today: dt.date) -> str:
     name = item.ref
     marker = flag(item, today)
-    if marker == "stale":
+    if marker is Flag.STALE:
         return (
             f"{name}: active but not updated since {item.updated.isoformat()}; "
             "update it, or set it waiting (waiting_on, next_check), parked or done"
@@ -35,15 +36,16 @@ def _attention(item: Item, today: dt.date) -> str:
         return (
             f"{name}: waiting without {', '.join(missing)}; set whom it waits on and when to check"
         )
-    if marker == "due":
+    front = item.front
+    if marker is Flag.DUE and front.next_check:
         return (
-            f"{name}: waiting on {item.meta['waiting_on']}, check due "
-            f"{item.meta['next_check'].isoformat()}; follow up and set a new "
+            f"{name}: waiting on {front.waiting_on}, check due "
+            f"{front.next_check.isoformat()}; follow up and set a new "
             "next_check, or park or close it"
         )
-    if marker == "revisit":
+    if marker is Flag.REVISIT and front.revisit:
         return (
-            f"{name}: parked, revisit due {item.meta['revisit'].isoformat()}; "
+            f"{name}: parked, revisit due {front.revisit.isoformat()}; "
             "resume it, close it, or set a later revisit"
         )
     if missing_revisit(item):

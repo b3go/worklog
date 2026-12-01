@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 from conftest import TODAY, ado_default, item_text, write_item
 
+from worklog.frontmatter import Frontmatter, Owner, Status
 from worklog.items import (
     BrokenItem,
     Item,
@@ -49,15 +50,16 @@ def test_parse_item_reads_frontmatter_and_body():
     assert item == Item(
         slug="kubelogin",
         group_dir="gitops",
-        meta={
-            "title": "Kubelogin client",
-            "status": "active",
-            "group": "gitops",
-            "updated": dt.date(2026, 11, 24),
-            "work": [117532],
-            "prs": [19062],
-            "repos": ["k8s-admin"],
-        },
+        front=Frontmatter(
+            title="Kubelogin client",
+            status=Status.ACTIVE,
+            group="gitops",
+            updated=dt.date(2026, 11, 24),
+            work=(117532,),
+            prs=(19062,),
+            repos=("k8s-admin",),
+            keys=("title", "status", "group", "updated", "work", "prs", "repos"),
+        ),
         body="## Goal\n\nShip it.\n",
     )
 
@@ -165,7 +167,7 @@ def test_the_ref_of_an_item_is_group_slash_slug():
 def test_flag_marks_week_old_active_items_stale_and_waits_due_from_their_check_date(
     status, updated, extra, expected
 ):
-    assert flag(_item(status=status, updated=updated, extra=extra), TODAY) == expected
+    assert flag(_item(status=status, updated=updated, extra=extra), TODAY) == (expected or None)
 
 
 @pytest.mark.parametrize(
@@ -209,12 +211,12 @@ def test_a_waiting_item_without_its_keys_still_parses_flags_due_and_lists_them_m
 
 def test_waiting_keys_left_on_an_item_that_is_no_longer_waiting_are_ignored():
     item = _item(status="active", extra="waiting_on: Sam\nnext_check: 2026-01-01\n")
-    assert (missing_waiting_keys(item), flag(item, TODAY)) == ([], "")
+    assert (missing_waiting_keys(item), flag(item, TODAY)) == ([], None)
 
 
 def test_a_waiting_item_keeps_whom_it_waits_on_and_the_check_date():
     item = _item(status="waiting", extra="waiting_on: Spencer's review\nnext_check: 2026-12-01\n")
-    assert (item.meta["waiting_on"], item.meta["next_check"]) == (
+    assert (item.front.waiting_on, item.front.next_check) == (
         "Spencer's review",
         dt.date(2026, 12, 1),
     )
@@ -384,34 +386,43 @@ def test_render_index_lists_open_items_per_group_and_counts_done(tmp_path):
     )
 
 
-def test_render_item_writes_flat_lists_inline_mappings_as_blocks_keeps_key_order_and_unicode():
+def test_render_item_writes_lists_inline_keeps_the_key_order_and_unicode():
     item = Item(
         slug="x",
         group_dir="gitops",
-        meta={
-            "title": "Zertifikate prüfen",
-            "status": "active",
-            "group": "gitops",
-            "work": [2, 1],
-            "notes": [{"id": "s1", "rc": "r", "started": dt.date(2026, 11, 24)}],
-            "updated": dt.date(2026, 11, 24),
-        },
+        front=Frontmatter(
+            title="Zertifikate prüfen",
+            status=Status.WAITING,
+            group="gitops",
+            updated=dt.date(2026, 11, 24),
+            owner=Owner.ME,
+            work=(2, "gh:o/r#1"),
+            repos=(),
+            keys=("updated", "owner", "title", "status", "group", "work", "repos"),
+        ),
         body="body\n",
     )
     assert render_item(item) == (
         "---\n"
-        "title: Zertifikate prüfen\n"
-        "status: active\n"
-        "group: gitops\n"
-        "work: [2, 1]\n"
-        "notes:\n"
-        "- id: s1\n"
-        "  rc: r\n"
-        "  started: 2026-11-24\n"
         "updated: 2026-11-24\n"
+        "owner: me\n"
+        "title: Zertifikate prüfen\n"
+        "status: waiting\n"
+        "group: gitops\n"
+        "work: [2, 'gh:o/r#1']\n"
+        "repos: []\n"
         "---\n"
         "body\n"
     )
+
+
+def test_render_item_gives_back_the_text_parse_item_read():
+    text = (
+        "---\nstatus: waiting\ntitle: 'a: b'\ngroup: gitops\nprs: []\nowner: external\n"
+        "next_check: 2026-12-01\nwaiting_on: Sam's review\nupdated: 2026-11-24\n"
+        "blocked_by: [gitops/a]\nrevisit: 2027-01-01\n---\n## Goal\n"
+    )
+    assert render_item(parse_item(text, PATH)) == text
 
 
 @pytest.mark.parametrize(
@@ -561,10 +572,10 @@ def test_blocked_by_must_be_a_list_of_group_slug(value):
 
 
 def test_blocked_by_accepts_a_list_of_refs():
-    assert _item(extra="blocked_by: [gitops/a, apps/b-c]\n").meta["blocked_by"] == [
+    assert _item(extra="blocked_by: [gitops/a, apps/b-c]\n").front.blocked_by == (
         "gitops/a",
         "apps/b-c",
-    ]
+    )
 
 
 def _at(slug, group="gitops", **kwargs):
@@ -630,3 +641,10 @@ def test_render_index_counts_linked_sessions():
 def test_wip_items_lists_the_active_items_above_the_given_limit_only():
     two = [_item(), _item()]
     assert (wip_items(two, 1), wip_items(two, 2)) == (two, [])
+
+
+def test_a_parsed_item_is_immutable_all_the_way_down():
+    item = _item(status="waiting", extra="work: [1]\nrepos: [a@b]\nblocked_by: [gitops/x]\n")
+    assert hash(item) == hash(parse_item(render_item(item), PATH))
+    with pytest.raises(AttributeError):
+        item.front.work = ()  # type: ignore[misc]

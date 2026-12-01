@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 
 from .defaults import CLI
 from .digest import Finding
-from .items import OPEN_STATUSES, Item, waits_on_me, work_values
+from .items import OPEN_STATUSES, Item, waits_on_me
 from .refs import PR, WORK, Catalog, Ref, label, parse_value, ref_problem
 from .trackers.base import ABANDONED, MERGED, OPEN, HttpSession, PullRequest, TrackerApi, WorkItem
 
@@ -19,7 +19,7 @@ KEYS = {WORK: "work", PR: "prs"}
 
 
 def _values(item: Item, kind: str) -> list:
-    return work_values(item.meta) if kind == WORK else item.meta.get("prs", [])
+    return list(item.front.work if kind == WORK else item.front.prs)
 
 
 def item_refs(item: Item, kind: str, default: str) -> list[Ref]:

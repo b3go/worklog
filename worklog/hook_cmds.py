@@ -83,7 +83,7 @@ def stale_snapshot_lines(env: Env, items: list[Item], sid: str) -> str:
     """``"\\n<line>"`` per attached open item whose snapshot has drifted; only
     the attached items are probed, within ``DRIFT_HOOK_GIT_CALLS`` git calls."""
     attached = [i for i in items if sid in i.session_ids() and i.status in OPEN_STATUSES]
-    if not any(i.meta.get("repos") for i in attached):
+    if not any(i.front.repos for i in attached):
         return ""
     try:
         probe = DriftProbe(env.drift_git(), DRIFT_HOOK_GIT_CALLS)

@@ -8,16 +8,17 @@ from pathlib import Path
 
 from .defaults import CLI, NO_TRACKER
 from .errors import WorklogError
+from .frontmatter import Status
 from .items import (
     OPEN_STATUSES,
     WIP_LIMIT,
+    Flag,
     Item,
     flag,
     item_paths,
     waiting_text,
     waits_on_me,
     wip_items,
-    work_values,
 )
 from .layout import Layout, group_of
 from .ledger import LedgerRecord, auto_attach_items, candidate_items
@@ -59,27 +60,27 @@ STOP_CANDIDATES = " Candidates (shared work items, PRs or branches): {names}."
 
 
 def _item_line(item: Item, today: dt.date, catalog: Catalog) -> str:
-    work = refs_text(work_values(item.meta), WORK, catalog, links=False)
+    work = refs_text(item.front.work, WORK, catalog, links=False)
     mine = waits_on_me(item)
     status = "waiting on you" if mine else item.status
-    parts = [f"- {item.ref} [{status}] {item.meta['title']}"]
+    parts = [f"- {item.ref} [{status}] {item.title}"]
     if work:
         parts.append(f"Work {work}")
-    if item.status == "waiting":
+    if item.status is Status.WAITING:
         parts.append(waiting_text(item) if mine else f"waiting on {waiting_text(item)}")
     parts.append(f"updated {item.updated.isoformat()}")
     marker = flag(item, today)
-    if marker == "stale":
+    if marker is Flag.STALE:
         parts.append("STALE: update it, or set it waiting, parked or done")
-    elif marker == "due":
+    elif marker is Flag.DUE:
         parts.append("DUE: follow up")
-    elif marker == "revisit":
-        parts.append(f"REVISIT since {item.meta['revisit'].isoformat()}: resume, close or defer")
+    elif marker is Flag.REVISIT and item.front.revisit:
+        parts.append(f"REVISIT since {item.front.revisit.isoformat()}: resume, close or defer")
     return " — ".join(parts)
 
 
 def _needs_me(item: Item, today: dt.date) -> bool:
-    return waits_on_me(item) or flag(item, today) == "revisit"
+    return waits_on_me(item) or flag(item, today) is Flag.REVISIT
 
 
 def _listed(item: Item, group: str) -> bool:
@@ -91,17 +92,15 @@ def _root_sections(items: list[Item], today: dt.date) -> list[tuple[str, list[It
     """Needs you, Active, Due: the non-empty sections a root session shows."""
     sections = [
         ("Needs you:", [i for i in items if _needs_me(i, today)]),
-        ("Active:", [i for i in items if i.status == "active"]),
-        (
-            "Due:",
-            [i for i in items if i.status == "waiting" and not waits_on_me(i) and _due(i, today)],
-        ),
+        ("Active:", [i for i in items if i.status is Status.ACTIVE]),
+        ("Due:", [i for i in items if _due_elsewhere(i, today)]),
     ]
     return [(title, members) for title, members in sections if members]
 
 
-def _due(item: Item, today: dt.date) -> bool:
-    return flag(item, today) == "due"
+def _due_elsewhere(item: Item, today: dt.date) -> bool:
+    """A due wait on someone else."""
+    return not waits_on_me(item) and flag(item, today) is Flag.DUE
 
 
 def _wip_lines(items: list[Item], limit: int) -> list[str]:
@@ -140,7 +139,8 @@ def _root_lines(
         lines += [_item_line(i, today, catalog) for i in members]
     lines += _wip_lines(items, wip_limit)
     shown = {id(i) for _, members in sections for i in members}
-    hidden = sum(1 for i in rest if i.status in ("waiting", "parked") and id(i) not in shown)
+    later = (Status.WAITING, Status.PARKED)
+    hidden = sum(1 for i in rest if i.status in later and id(i) not in shown)
     if hidden:
         lines.append(
             f"{hidden} waiting or parked items not shown; "
@@ -261,7 +261,7 @@ def drift_candidates(
         for i in items
         if sid in i.session_ids()
         and i.status in OPEN_STATUSES
-        and i.meta.get("repos")
+        and i.front.repos
         and not markers(i.ref)
     ]
 

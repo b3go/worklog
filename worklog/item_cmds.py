@@ -233,7 +233,7 @@ def cmd_new(env: Env, args: argparse.Namespace, out: TextIO) -> int:
         raise ItemError(f"{args.item} already exists")
     assignments = _new_assignments(args)
     item = new_item(args.item, args.title, assignments, env.today, str(path), env.config.catalog())
-    check_blockers(item.meta, item.ref, known)
+    check_blockers(item.front, item.ref, known)
     path.parent.mkdir(exist_ok=True)
     env.write_file(path, render_item(item))
     print(f"created {item_paths(item)[0]}", file=out)
@@ -249,14 +249,15 @@ def cmd_set(env: Env, args: argparse.Namespace, out: TextIO) -> int:
     item, items, broken = load_target(env, args.item, out)
     if item.closed:
         raise ItemError(f"{item.ref} is closed")
-    changed = apply_assignments(item.meta, assignments, env.config.catalog())
-    if changed == item.meta:
+    current = item.front.to_mapping()
+    changed = apply_assignments(current, assignments, env.config.catalog())
+    if changed == current:
         print(f"{item.ref}: nothing to change", file=out)
         return 0
     path = env.worklog_dir / item_paths(item)[0]
-    meta = finish(changed, env.today, str(path))
-    check_blockers(meta, item.ref, known_refs(items, broken))
-    env.write_file(path, render_item(replace(item, meta=meta)))
+    front = finish(changed, env.today, str(path))
+    check_blockers(front, item.ref, known_refs(items, broken))
+    env.write_file(path, render_item(replace(item, front=front)))
     keys = ", ".join(dict.fromkeys(a.key for a in assignments))
     print(f"{item.ref}: set {keys}", file=out)
     if args.no_commit:

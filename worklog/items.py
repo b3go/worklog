@@ -3,55 +3,39 @@
 from __future__ import annotations
 
 import datetime as dt
-import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
+from enum import StrEnum
 from pathlib import Path
 
-import yaml
-
 from .defaults import CLI, DONE_DIR, ITEMS_DIR
-from .errors import WorklogError
-from .refs import NO_CATALOG, PR, WORK, Catalog, is_ref_value, label, link, parse_value
+from .frontmatter import (
+    OPEN_STATUSES,
+    WAITING_KEYS,
+    Frontmatter,
+    ItemError,
+    Owner,
+    RefValue,
+    Status,
+    dump_frontmatter,
+    parse_frontmatter,
+    split_frontmatter,
+)
+from .refs import NO_CATALOG, PR, WORK, Catalog, label, link, parse_value
 
-STATUSES = ("active", "waiting", "parked", "done")
-OPEN_STATUSES = ("active", "waiting")
-REQUIRED_KEYS = ("title", "status", "group", "updated")
-WAITING_KEYS = ("waiting_on", "next_check")
-OWNERS = ("me", "external")
 WIP_LIMIT = 3
-WORK_KEY = "work"
-OPTIONAL_KEYS = (WORK_KEY, "repos", "prs", "blocked_by", "owner", "revisit", *WAITING_KEYS)
-# Keys earlier versions wrote; a file that still has one fails to parse.
-REMOVED_KEYS = {
-    "ado": f"it was renamed to '{WORK_KEY}'",
-    "sessions": "session links live in sessions.tsv",
-}
 STALE_AFTER_DAYS = 7
 STATE_HEADING = "## State & next steps"
 DECISIONS_HEADING = "## Decisions & gotchas"
 STATE_LINE_LIMIT = 40
-_FENCE = "---\n"
-ITEM_REF = re.compile(r"[^/\s]+/[^/\s]+")
 
 
-class _PlainDumper(yaml.SafeDumper):
-    """SafeDumper for item files: no anchors, flat lists inline, mappings as blocks."""
+class Flag(StrEnum):
+    """Why an open or parked item wants a look today."""
 
-    def ignore_aliases(self, data: object) -> bool:
-        return True
-
-
-def _represent_list(dumper: yaml.SafeDumper, data: list) -> yaml.Node:
-    flat = all(not isinstance(value, dict | list) for value in data)
-    return dumper.represent_sequence("tag:yaml.org,2002:seq", data, flow_style=flat)
-
-
-_PlainDumper.add_representer(list, _represent_list)
-
-
-class ItemError(WorklogError):
-    """An item file that does not follow the format."""
+    STALE = "stale"
+    DUE = "due"
+    REVISIT = "revisit"
 
 
 @dataclass(frozen=True)
@@ -73,18 +57,22 @@ class Item:
 
     slug: str
     group_dir: str
-    meta: dict
+    front: Frontmatter
     body: str
     closed: bool = False
     linked: tuple[str, ...] = ()
 
     @property
-    def status(self) -> str:
-        return self.meta["status"]
+    def status(self) -> Status:
+        return self.front.status
+
+    @property
+    def title(self) -> str:
+        return self.front.title
 
     @property
     def updated(self) -> dt.date:
-        return self.meta["updated"]
+        return self.front.updated
 
     @property
     def ref(self) -> str:
@@ -95,105 +83,21 @@ class Item:
         return list(self.linked)
 
 
-def split_frontmatter(text: str, where: str) -> tuple[dict, str]:
-    """Split ``text`` into its frontmatter mapping and the body after it."""
-    if not text.startswith(_FENCE):
-        raise ItemError(f"{where}: must start with a '---' line")
-    end = text.find("\n" + _FENCE, len(_FENCE) - 1)
-    if end == -1:
-        raise ItemError(f"{where}: frontmatter is not closed by '---'")
-    try:
-        meta = yaml.safe_load(text[len(_FENCE) : end + 1])
-    except yaml.YAMLError as exc:
-        raise ItemError(f"{where}: frontmatter is not YAML: {exc}") from exc
-    if not isinstance(meta, dict):
-        raise ItemError(f"{where}: frontmatter must be a mapping")
-    return meta, text[end + 1 + len(_FENCE) :]
-
-
-def _as_date(value: object, where: str, key: str) -> dt.date:
-    if isinstance(value, dt.datetime):
-        raise ItemError(f"{where}: {key} must be a date, not a timestamp")
-    if isinstance(value, dt.date):
-        return value
-    raise ItemError(f"{where}: {key} must be a date (YYYY-MM-DD)")
-
-
-def _check_ref_list(meta: dict, key: str, where: str) -> None:
-    values = meta.get(key, [])
-    if not isinstance(values, list) or not all(is_ref_value(v) for v in values):
-        raise ItemError(f"{where}: {key} must be a list of numbers or <tracker>:<id> refs")
-
-
-def work_values(meta: dict) -> list:
-    """The stored work item refs."""
-    return meta.get(WORK_KEY, [])
-
-
-def _check_waiting(meta: dict, where: str) -> None:
-    """Type-check the waiting keys when present; missing ones are a ``check``
-    finding, not an error, so sessions on older instructions keep committing."""
-    if "waiting_on" in meta and (
-        not isinstance(meta["waiting_on"], str) or not meta["waiting_on"].strip()
-    ):
-        raise ItemError(f"{where}: waiting_on must be a non-empty string")
-    if "next_check" in meta:
-        _as_date(meta["next_check"], where, "next_check")
-    if "owner" in meta and meta["owner"] not in OWNERS:
-        raise ItemError(f"{where}: owner must be one of {list(OWNERS)}")
-    if "revisit" in meta:
-        _as_date(meta["revisit"], where, "revisit")
-
-
 def missing_waiting_keys(item: Item) -> list[str]:
     """The waiting keys a waiting item still lacks."""
-    if item.status != "waiting":
+    if item.status is not Status.WAITING:
         return []
-    return [k for k in WAITING_KEYS if k not in item.meta]
+    return [k for k in WAITING_KEYS if getattr(item.front, k) is None]
 
 
 def waits_on_me(item: Item) -> bool:
     """A waiting item whose next step is the user's (``owner: me``)."""
-    return item.status == "waiting" and item.meta.get("owner") == "me"
+    return item.status is Status.WAITING and item.front.owner is Owner.ME
 
 
 def missing_revisit(item: Item) -> bool:
     """A parked item that names no date to look at it again."""
-    return item.status == "parked" and "revisit" not in item.meta
-
-
-def _reject_removed_keys(meta: dict, where: str) -> None:
-    for key, advice in REMOVED_KEYS.items():
-        if key in meta:
-            raise ItemError(f"{where}: key '{key}' is no longer supported: {advice}")
-
-
-def validate(meta: dict, where: str) -> None:
-    """Raise ``ItemError`` unless ``meta`` follows the item schema."""
-    _reject_removed_keys(meta, where)
-    unknown = sorted(set(meta) - set(REQUIRED_KEYS) - set(OPTIONAL_KEYS))
-    if unknown:
-        raise ItemError(f"{where}: unknown keys {unknown}")
-    missing = [k for k in REQUIRED_KEYS if k not in meta]
-    if missing:
-        raise ItemError(f"{where}: missing keys {missing}")
-    if meta["status"] not in STATUSES:
-        raise ItemError(f"{where}: status must be one of {list(STATUSES)}")
-    for key in ("title", "group"):
-        if not isinstance(meta[key], str) or not meta[key].strip():
-            raise ItemError(f"{where}: {key} must be a non-empty string")
-    _as_date(meta["updated"], where, "updated")
-    for key in (WORK_KEY, "prs"):
-        _check_ref_list(meta, key, where)
-    repos = meta.get("repos", [])
-    if not isinstance(repos, list) or not all(isinstance(r, str) for r in repos):
-        raise ItemError(f"{where}: repos must be a list of strings")
-    blocked_by = meta.get("blocked_by", [])
-    if not isinstance(blocked_by, list) or not all(
-        isinstance(r, str) and ITEM_REF.fullmatch(r) for r in blocked_by
-    ):
-        raise ItemError(f"{where}: blocked_by must be a list of group/slug")
-    _check_waiting(meta, where)
+    return item.status is Status.PARKED and item.front.revisit is None
 
 
 def parse_item(text: str, path: Path) -> Item:
@@ -201,46 +105,40 @@ def parse_item(text: str, path: Path) -> Item:
     ``.../items/_done/<group>/<slug>.md`` (a closed item)."""
     where = str(path)
     meta, body = split_frontmatter(text, where)
-    validate(meta, where)
-    if meta["group"] != path.parent.name:
+    front = parse_frontmatter(meta, where)
+    if front.group != path.parent.name:
         raise ItemError(
-            f"{where}: group '{meta['group']}' does not match its folder '{path.parent.name}'"
+            f"{where}: group '{front.group}' does not match its folder '{path.parent.name}'"
         )
     closed = path.parent.parent.name == DONE_DIR
-    return Item(slug=path.stem, group_dir=path.parent.name, meta=meta, body=body, closed=closed)
+    return Item(slug=path.stem, group_dir=path.parent.name, front=front, body=body, closed=closed)
 
 
 def render_item(item: Item) -> str:
     """Serialise an item back to its file content."""
-    front = yaml.dump(
-        item.meta,
-        Dumper=_PlainDumper,
-        sort_keys=False,
-        allow_unicode=True,
-        default_flow_style=False,
-    )
-    return _FENCE + front + _FENCE + item.body
+    return dump_frontmatter(item.front) + item.body
 
 
-def flag(item: Item, today: dt.date) -> str:
+def flag(item: Item, today: dt.date) -> Flag | None:
     """``stale`` for an active item untouched for over a week, ``due`` for a
-    waiting item whose ``next_check`` has come, ``revisit`` for a parked item
-    whose ``revisit`` date has come, else ``""``."""
-    if item.status == "active" and (today - item.updated).days > STALE_AFTER_DAYS:
-        return "stale"
-    if item.status == "waiting" and (
-        missing_waiting_keys(item) or item.meta["next_check"] <= today
+    waiting item whose ``next_check`` has come or is missing, ``revisit`` for
+    a parked item whose ``revisit`` date has come, else ``None``."""
+    front = item.front
+    if front.status is Status.ACTIVE and (today - front.updated).days > STALE_AFTER_DAYS:
+        return Flag.STALE
+    if front.status is Status.WAITING and (
+        front.waiting_on is None or front.next_check is None or front.next_check <= today
     ):
-        return "due"
-    revisit = item.meta.get("revisit")
-    if item.status == "parked" and revisit and revisit <= today:
-        return "revisit"
-    return ""
+        return Flag.DUE
+    revisit = front.revisit
+    if front.status is Status.PARKED and revisit and revisit <= today:
+        return Flag.REVISIT
+    return None
 
 
 def wip_items(items: list[Item], limit: int = WIP_LIMIT) -> list[Item]:
     """The active items when there are more than ``limit``, else none."""
-    active = [i for i in items if i.status == "active"]
+    active = [i for i in items if i.status is Status.ACTIVE]
     return active if len(active) > limit else []
 
 
@@ -270,8 +168,8 @@ def open_blockers(item: Item, items: list[Item]) -> list[str]:
     """The ``blocked_by`` refs of ``item`` naming an item that is not done.
 
     A ref to no known item blocks nothing; ``check`` reports it."""
-    open_refs = {i.ref for i in items if i.status != "done"}
-    return [ref for ref in item.meta.get("blocked_by", []) if ref in open_refs]
+    open_refs = {i.ref for i in items if i.status is not Status.DONE}
+    return [ref for ref in item.front.blocked_by if ref in open_refs]
 
 
 def blocker_findings(items: list[Item], known: set[str]) -> list[str]:
@@ -279,7 +177,7 @@ def blocker_findings(items: list[Item], known: set[str]) -> list[str]:
     return [
         f"{i.ref}: blocked_by names unknown item {ref}"
         for i in items
-        for ref in i.meta.get("blocked_by", [])
+        for ref in i.front.blocked_by
         if ref not in known
     ]
 
@@ -304,8 +202,8 @@ def load_items(
 
 def close_item(item: Item, today: dt.date) -> Item:
     """``item`` as closed: status done, updated today, filed under ``_done``."""
-    meta = {**item.meta, "status": "done", "updated": today}
-    return replace(item, meta=meta, closed=True)
+    front = replace(item.front, status=Status.DONE, updated=today)
+    return replace(item, front=front, closed=True)
 
 
 def item_paths(item: Item) -> tuple[str, str]:
@@ -342,7 +240,7 @@ def close_checklist(item: Item) -> list[str]:
         ]
     else:
         lines.append("Decisions & gotchas: none recorded.")
-    branches = [r for r in item.meta.get("repos", []) if "@" in r]
+    branches = [r for r in item.front.repos if "@" in r]
     if branches:
         lines += ["", "Clean up these branches and their worktrees (worklog does not touch repos):"]
         lines += [f"  - {r}" for r in branches]
@@ -354,7 +252,7 @@ def unclosed_done_findings(items: list[Item]) -> list[str]:
     return [
         f"{i.ref}: done; run `{CLI} close {i.ref}`"
         for i in items
-        if i.status == "done" and not i.closed
+        if i.status is Status.DONE and not i.closed
     ]
 
 
@@ -383,7 +281,7 @@ def find_item(items: list[Item], ref: str, broken: list[BrokenItem] = ()) -> Ite
     return match
 
 
-def ref_cell(values: list, kind: str, catalog: Catalog) -> str:
+def ref_cell(values: Iterable[RefValue], kind: str, catalog: Catalog) -> str:
     """Stored refs as Markdown: each label linked where the tracker has a URL."""
     cells = []
     for value in values:
@@ -394,12 +292,12 @@ def ref_cell(values: list, kind: str, catalog: Catalog) -> str:
 
 
 def _link(item: Item) -> str:
-    return f"[{item.meta['title']}]({ITEMS_DIR}/{item.ref}.md)"
+    return f"[{item.title}]({ITEMS_DIR}/{item.ref}.md)"
 
 
 def _waiting_cell(item: Item, items: list[Item]) -> str:
     parts = []
-    if item.status == "waiting":
+    if item.status is Status.WAITING:
         parts.append(("you: " if waits_on_me(item) else "") + waiting_text(item))
     blockers = open_blockers(item, items)
     if blockers:
@@ -408,15 +306,15 @@ def _waiting_cell(item: Item, items: list[Item]) -> str:
 
 
 def _parked_entry(item: Item) -> str:
-    revisit = item.meta.get("revisit")
+    revisit = item.front.revisit
     return _link(item) + (f" (revisit {revisit.isoformat()})" if revisit else "")
 
 
 def waiting_text(item: Item) -> str:
     """``<waiting_on> (check <date>)``, with ``?`` for a key not set yet."""
-    check = item.meta.get("next_check")
+    check = item.front.next_check
     when = check.isoformat() if check else "?"
-    return f"{item.meta.get('waiting_on', '?')} (check {when})"
+    return f"{item.front.waiting_on or '?'} (check {when})"
 
 
 def _index_row(item: Item, today: dt.date, items: list[Item], catalog: Catalog) -> str:
@@ -425,8 +323,8 @@ def _index_row(item: Item, today: dt.date, items: list[Item], catalog: Catalog) 
     if marker:
         updated += f" ({marker})"
     return (
-        f"| {item.status} | {_link(item)} | {ref_cell(work_values(item.meta), WORK, catalog)} "
-        f"| {ref_cell(item.meta.get('prs', []), PR, catalog)} | {len(item.session_ids())} "
+        f"| {item.status} | {_link(item)} | {ref_cell(item.front.work, WORK, catalog)} "
+        f"| {ref_cell(item.front.prs, PR, catalog)} | {len(item.session_ids())} "
         f"| {_waiting_cell(item, items)} | {updated} |"
     )
 
@@ -461,8 +359,8 @@ def render_index(
     for group in _group_order(items, groups):
         members = [i for i in items if i.group_dir == group]
         open_items = _open_sorted(members)
-        parked = [i for i in members if i.status == "parked"]
-        done = len([i for i in members if i.status == "done"])
+        parked = [i for i in members if i.status is Status.PARKED]
+        done = len([i for i in members if i.status is Status.DONE])
         lines += ["", f"## {group}", ""]
         if open_items:
             lines += [
