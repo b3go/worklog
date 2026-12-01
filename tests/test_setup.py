@@ -8,6 +8,8 @@ from worklog.config import parse_config
 from worklog.setup import (
     PRE_COMMIT_HOOK,
     Check,
+    HookKind,
+    Level,
     claude_config_dir,
     claude_hook_checks,
     claude_hooks_snippet,
@@ -44,15 +46,15 @@ def test_gitignore_text_appends_only_the_missing_lines(current, expected):
 @pytest.mark.parametrize(
     ("text", "kind"),
     [
-        (None, "missing"),
-        (PRE_COMMIT_HOOK, "ours"),
-        ("#!/bin/sh\n/opt/bin/worklog precommit\n", "ours"),
-        ('#!/bin/sh\nexec "$launcher" precommit\n', "foreign"),
-        ("", "foreign"),
+        (None, HookKind.MISSING),
+        (PRE_COMMIT_HOOK, HookKind.OURS),
+        ("#!/bin/sh\n/opt/bin/worklog precommit\n", HookKind.OURS),
+        ('#!/bin/sh\nexec "$launcher" precommit\n', HookKind.FOREIGN),
+        ("", HookKind.FOREIGN),
     ],
 )
 def test_hook_kind_tells_the_commit_guard_from_another_hook(text, kind):
-    assert hook_kind(text) == kind
+    assert hook_kind(text) is kind
 
 
 def test_the_pre_commit_hook_runs_the_guard_from_path_through_sh():
@@ -258,20 +260,20 @@ BOTH = {"SessionStart", "Stop"}
 def test_claude_hook_checks_accept_hooks_wired_in_settings_alone():
     text = _settings(SessionStart="worklog session-start", Stop="worklog stop")
     assert claude_hook_checks(SETTINGS, text, {"other@m": set()}) == [
-        Check("ok", f"Claude Code hooks wired in {SETTINGS}")
+        Check(Level.OK, f"Claude Code hooks wired in {SETTINGS}")
     ]
 
 
 def test_claude_hook_checks_accept_hooks_wired_by_a_plugin_alone():
     assert claude_hook_checks(SETTINGS, "{}", {"other@m": set(), "worklog@team": BOTH}) == [
-        Check("ok", "Claude Code hooks wired by plugin worklog@team")
+        Check(Level.OK, "Claude Code hooks wired by plugin worklog@team")
     ]
 
 
 def test_claude_hook_checks_accept_events_split_between_settings_and_a_plugin():
     text = _settings(Stop="worklog stop")
     assert claude_hook_checks(SETTINGS, text, {"worklog@team": {"SessionStart"}}) == [
-        Check("ok", f"Claude Code hooks wired in {SETTINGS} and by plugin worklog@team")
+        Check(Level.OK, f"Claude Code hooks wired in {SETTINGS} and by plugin worklog@team")
     ]
 
 
@@ -330,16 +332,16 @@ def test_tracker_checks_report_offline_problems_then_what_logging_in_said():
     }
     online = {"c": (True, "logged in as Kim"), "d": (False, "login failed: HTTP 401")}
     assert tracker_checks(problems, online) == [
-        Check("ok", "tracker o: login prerequisites present (not tried)"),
-        Check("error", "trackers.a.auth.var: PAT is not set"),
-        Check("ok", "tracker b: login prerequisites present (not tried)"),
-        Check("ok", "tracker c: logged in as Kim"),
-        Check("error", "tracker d: login failed: HTTP 401"),
+        Check(Level.OK, "tracker o: login prerequisites present (not tried)"),
+        Check(Level.ERROR, "trackers.a.auth.var: PAT is not set"),
+        Check(Level.OK, "tracker b: login prerequisites present (not tried)"),
+        Check(Level.OK, "tracker c: logged in as Kim"),
+        Check(Level.ERROR, "tracker d: login failed: HTTP 401"),
     ]
 
 
 def test_a_check_line_is_its_level_and_text():
-    assert Check("warning", "x").line() == "warning: x"
+    assert Check(Level.WARNING, "x").line() == "warning: x"
 
 
 @pytest.mark.parametrize(
@@ -347,7 +349,7 @@ def test_a_check_line_is_its_level_and_text():
     [([], 0), (["ok", "warning"], 0), (["ok", "error"], 2), (["error"], 2)],
 )
 def test_exit_code_fails_only_on_an_error(levels, code):
-    assert exit_code([Check(level, "t") for level in levels]) == code
+    assert exit_code([Check(Level(level), "t") for level in levels]) == code
 
 
 @pytest.mark.parametrize(
@@ -405,8 +407,8 @@ def test_manifest_hooks_reads_inline_events_and_safe_hook_file_paths(text, expec
 
 def test_plugin_folder_problems_warn_per_plugin_with_path_or_without():
     assert plugin_folder_problems([("a@m", Path("/p/a")), ("b@m", None)]) == [
-        Check("warning", f"plugin folder missing: hooks will not run: a@m at {Path('/p/a')}"),
-        Check("warning", "plugin folder missing: hooks will not run: b@m has no install path"),
+        Check(Level.WARNING, f"plugin folder missing: hooks will not run: a@m at {Path('/p/a')}"),
+        Check(Level.WARNING, "plugin folder missing: hooks will not run: b@m has no install path"),
     ]
     assert plugin_folder_problems([]) == []
 
@@ -414,6 +416,6 @@ def test_plugin_folder_problems_warn_per_plugin_with_path_or_without():
 def test_claude_hook_checks_add_a_warning_per_missing_plugin_folder():
     text = _settings(SessionStart="worklog session-start", Stop="worklog stop")
     assert claude_hook_checks(SETTINGS, text, {}, [("w@m", Path("/gone"))]) == [
-        Check("warning", f"plugin folder missing: hooks will not run: w@m at {Path('/gone')}"),
-        Check("ok", f"Claude Code hooks wired in {SETTINGS}"),
+        Check(Level.WARNING, f"plugin folder missing: hooks will not run: w@m at {Path('/gone')}"),
+        Check(Level.OK, f"Claude Code hooks wired in {SETTINGS}"),
     ]

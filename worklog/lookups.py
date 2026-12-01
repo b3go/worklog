@@ -10,11 +10,11 @@ from .defaults import CLI
 from .digest import Finding
 from .items import OPEN_STATUSES, Item, waits_on_me
 from .refs import PR, WORK, Catalog, Ref, label, parse_value, ref_problem
-from .trackers.base import ABANDONED, MERGED, OPEN, HttpSession, PullRequest, TrackerApi, WorkItem
+from .trackers.base import HttpSession, PrState, PullRequest, TrackerApi, WorkItem, WorkState
 
 # Lookups that take one request each (PRs, GitHub issues), per tracker and run.
 MAX_LOOKUPS = 40
-PR_KINDS = {MERGED: "PRs merged", ABANDONED: "PRs abandoned", None: "PRs not found"}
+PR_KINDS = {PrState.MERGED: "PRs merged", PrState.ABANDONED: "PRs abandoned", None: "PRs not found"}
 KEYS = {WORK: "work", PR: "prs"}
 
 
@@ -119,7 +119,9 @@ def finished_item_findings(items: list[Item], lookup: Lookup, catalog: Catalog) 
         refs = item_refs(item, WORK, catalog.default)
         if not refs or not set(refs) <= lookup.asked:
             continue
-        if any(lookup.work_items[r].state == OPEN for r in refs if r in lookup.work_items):
+        if any(
+            lookup.work_items[r].state is WorkState.OPEN for r in refs if r in lookup.work_items
+        ):
             continue
         line = _finished_line(item, refs, lookup, catalog)
         if line:

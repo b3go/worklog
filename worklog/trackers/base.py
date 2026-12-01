@@ -4,18 +4,26 @@ states, so findings never depend on one tracker's words."""
 from __future__ import annotations
 
 from dataclasses import dataclass
+from enum import StrEnum
 from typing import Protocol
 
 from ..errors import WorklogError
 from ..refs import Ref
 
-OPEN = "open"
-FINISHED = "finished"
-REMOVED = "removed"
-DRAFT = "draft"
-MERGED = "merged"
-ABANDONED = "abandoned"
 TIMEOUT_SECONDS = 30
+
+
+class WorkState(StrEnum):
+    OPEN = "open"
+    FINISHED = "finished"
+    REMOVED = "removed"
+
+
+class PrState(StrEnum):
+    OPEN = "open"
+    DRAFT = "draft"
+    MERGED = "merged"
+    ABANDONED = "abandoned"
 
 
 class TrackerError(WorklogError):
@@ -35,21 +43,20 @@ class HttpSession(Protocol):
 
 @dataclass(frozen=True)
 class WorkItem:
-    """``state`` is ``open``, ``finished`` or ``removed``; ``raw_state`` is
-    the tracker's own word for it."""
+    """``raw_state`` is the tracker's own word for ``state``."""
 
     ref: Ref
-    state: str
+    state: WorkState
     raw_state: str
     title: str
 
 
 @dataclass(frozen=True)
 class PullRequest:
-    """``state`` is ``open``, ``draft``, ``merged`` or ``abandoned``."""
+    """A pull request and its state."""
 
     ref: Ref
-    state: str
+    state: PrState
     title: str
 
 

@@ -19,7 +19,7 @@ from worklog.lookups import (
     wanted,
 )
 from worklog.refs import PR, WORK, Catalog, Ref, Site
-from worklog.trackers.base import PullRequest, WorkItem
+from worklog.trackers.base import PrState, PullRequest, WorkItem, WorkState
 
 CATALOG = Catalog(
     "ado",
@@ -41,7 +41,7 @@ def _ado(n):
 
 
 def _wi(ref, state, raw="x"):
-    return WorkItem(ref, state, raw, "")
+    return WorkItem(ref, WorkState(state), raw, "")
 
 
 def test_item_refs_reads_work_and_prs():
@@ -133,7 +133,7 @@ def test_look_up_logs_in_once_and_adds_answers_and_asked_refs():
     api = _Api(
         "ado",
         work={_ado(1): _wi(_ado(1), "open")},
-        prs={_ado(5): PullRequest(_ado(5), "merged", "")},
+        prs={_ado(5): PullRequest(_ado(5), PrState.MERGED, "")},
     )
     logins = []
     lookup = Lookup()
@@ -144,7 +144,7 @@ def test_look_up_logs_in_once_and_adds_answers_and_asked_refs():
     )
     assert lookup == Lookup(
         work_items={_ado(1): _wi(_ado(1), "open")},
-        pull_requests={_ado(5): PullRequest(_ado(5), "merged", "")},
+        pull_requests={_ado(5): PullRequest(_ado(5), PrState.MERGED, "")},
         asked={_ado(1), _ado(2)},
         asked_prs={_ado(5)},
     )
@@ -223,7 +223,7 @@ def test_finished_item_findings_flags_open_items_whose_work_items_are_all_finish
 
 
 def _pr(ref, state):
-    return PullRequest(ref, state, "")
+    return PullRequest(ref, PrState(state), "")
 
 
 def test_pr_findings_flags_merged_abandoned_and_unknown_prs_of_open_items_only():

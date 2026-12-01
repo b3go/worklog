@@ -8,6 +8,7 @@ from conftest import item_text
 from worklog.drift import (
     BranchFacts,
     Drift,
+    DriftStatus,
     finding_text,
     hold_reason,
     item_drift,
@@ -52,13 +53,13 @@ def test_the_snapshot_boundary_is_utc_midnight_after_the_updated_day():
 
 
 def test_an_item_without_repos_is_fresh_and_asks_git_nothing():
-    assert item_drift(_item([]), _never) == Drift("fresh", DAY, ())
+    assert item_drift(_item([]), _never) == Drift(DriftStatus.FRESH, DAY, ())
 
 
 def test_entries_with_no_signal_or_no_new_commits_leave_the_item_fresh():
     answers = {"a@x": None, "b@y": _facts("b", "y", stamps=())}
     drift = item_drift(_item(["a@x", "b@y"]), lambda entry, _day: answers[entry])
-    assert drift == Drift("fresh", DAY, ())
+    assert drift == Drift(DriftStatus.FRESH, DAY, ())
 
 
 def test_an_item_drifts_with_the_entries_that_have_commits_and_is_given_its_updated_day():
@@ -70,13 +71,13 @@ def test_an_item_drifts_with_the_entries_that_have_commits_and_is_given_its_upda
         return answers[entry]
 
     drift = item_drift(_item(["a@x", "b@y", "c"]), facts_for)
-    assert drift == Drift("drift", DAY, (answers["a@x"], answers["c"]))
+    assert drift == Drift(DriftStatus.DRIFT, DAY, (answers["a@x"], answers["c"]))
     assert asked == [("a@x", DAY), ("b@y", DAY), ("c", DAY)]
 
 
 def test_stale_line_counts_commits_per_branch_and_marks_uncommitted_changes():
     drift = Drift(
-        "drift",
+        DriftStatus.DRIFT,
         DAY,
         (_facts("a", "x", stamps=(1, 2, 3)), _facts("b", "y", stamps=(1,), dirty=True)),
     )
@@ -87,7 +88,7 @@ def test_stale_line_counts_commits_per_branch_and_marks_uncommitted_changes():
 
 
 def test_finding_text_names_the_item_and_what_to_do():
-    drift = Drift("drift", DAY, (_facts("a", "x", stamps=(1, 2)),))
+    drift = Drift(DriftStatus.DRIFT, DAY, (_facts("a", "x", stamps=(1, 2)),))
     assert finding_text("gitops/kube", drift) == (
         "gitops/kube: snapshot stale, 2 commits on a@x since 2026-11-20; "
         "rewrite State & next steps and `worklog commit`"
@@ -117,7 +118,7 @@ def test_touches_repo_is_false_for_an_item_without_repos():
 
 
 def _drift(*entries):
-    return Drift("drift", DAY, entries)
+    return Drift(DriftStatus.DRIFT, DAY, entries)
 
 
 def test_hold_reason_is_one_line_naming_branch_count_snapshot_date_and_action():
@@ -152,7 +153,7 @@ def test_hold_reason_is_empty_without_a_session_start_or_without_drift():
     on_branch = [["/src/gitops/app", "feat/x"]]
     no_start = _record(on_branch, started="")
     assert hold_reason("g/k", _drift(_facts(stamps=(START_EPOCH,))), no_start) == ""
-    assert hold_reason("g/k", Drift("fresh", DAY, ()), _record(on_branch)) == ""
+    assert hold_reason("g/k", Drift(DriftStatus.FRESH, DAY, ()), _record(on_branch)) == ""
 
 
 def test_hold_reason_names_only_the_branches_the_session_committed_on():
@@ -169,7 +170,9 @@ def test_hold_reason_names_only_the_branches_the_session_committed_on():
 
 
 def test_finding_text_joins_several_branches_with_commas():
-    drift = Drift("drift", DAY, (_facts("a", "x", stamps=(1,)), _facts("b", "y", stamps=(1, 2))))
+    drift = Drift(
+        DriftStatus.DRIFT, DAY, (_facts("a", "x", stamps=(1,)), _facts("b", "y", stamps=(1, 2)))
+    )
     assert finding_text("g/k", drift) == (
         "g/k: snapshot stale, 1 commit on a@x, 2 commits on b@y since 2026-11-20; "
         "rewrite State & next steps and `worklog commit`"

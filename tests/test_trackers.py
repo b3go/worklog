@@ -6,7 +6,7 @@ from worklog.config import GITHUB_AUTH, EnvAuth, Tracker
 from worklog.refs import Ref
 from worklog.trackers import client
 from worklog.trackers.azure_devops import BATCH, AzureDevOps
-from worklog.trackers.base import PullRequest, TrackerError, WorkItem
+from worklog.trackers.base import PrState, PullRequest, TrackerError, WorkItem, WorkState
 from worklog.trackers.github import GitHub, api_url
 
 ADO = "https://ado.example.com/DefaultCollection"
@@ -67,9 +67,9 @@ def test_ado_work_items_sends_one_deduplicated_sorted_batch_and_normalizes_state
         )
     )
     assert _ado().work_items(session, _refs(3, 1, 2, 3, 4)) == {
-        Ref("ado", 1): WorkItem(Ref("ado", 1), "finished", "Development done", "a"),
-        Ref("ado", 3): WorkItem(Ref("ado", 3), "open", "New", "x"),
-        Ref("ado", 4): WorkItem(Ref("ado", 4), "removed", "Removed", "t"),
+        Ref("ado", 1): WorkItem(Ref("ado", 1), WorkState.FINISHED, "Development done", "a"),
+        Ref("ado", 3): WorkItem(Ref("ado", 3), WorkState.OPEN, "New", "x"),
+        Ref("ado", 4): WorkItem(Ref("ado", 4), WorkState.REMOVED, "Removed", "t"),
     }
     assert session.calls == [
         (
@@ -111,7 +111,7 @@ def test_ado_work_items_without_refs_send_nothing():
 def test_ado_work_items_default_missing_fields_to_empty_strings():
     session = FakeSession(FakeResponse(200, {"value": [{"id": 1}]}))
     assert _ado().work_items(session, _refs(1)) == {
-        Ref("ado", 1): WorkItem(Ref("ado", 1), "open", "", "")
+        Ref("ado", 1): WorkItem(Ref("ado", 1), WorkState.OPEN, "", "")
     }
 
 
@@ -143,11 +143,11 @@ def test_ado_pull_requests_ask_once_per_pr_by_collection_wide_id_and_skip_unknow
         FakeResponse(200, {"status": "active", "isDraft": "yes"}),
     )
     assert _ado().pull_requests(session, _refs(9, 5, 6, 7, 8, 5, 10)) == {
-        Ref("ado", 5): PullRequest(Ref("ado", 5), "merged", "feat: x"),
-        Ref("ado", 7): PullRequest(Ref("ado", 7), "open", ""),
-        Ref("ado", 8): PullRequest(Ref("ado", 8), "draft", ""),
-        Ref("ado", 9): PullRequest(Ref("ado", 9), "abandoned", ""),
-        Ref("ado", 10): PullRequest(Ref("ado", 10), "open", ""),
+        Ref("ado", 5): PullRequest(Ref("ado", 5), PrState.MERGED, "feat: x"),
+        Ref("ado", 7): PullRequest(Ref("ado", 7), PrState.OPEN, ""),
+        Ref("ado", 8): PullRequest(Ref("ado", 8), PrState.DRAFT, ""),
+        Ref("ado", 9): PullRequest(Ref("ado", 9), PrState.ABANDONED, ""),
+        Ref("ado", 10): PullRequest(Ref("ado", 10), PrState.OPEN, ""),
     }
     assert session.calls == [_pr_call(n) for n in (5, 6, 7, 8, 9, 10)]
 
@@ -201,12 +201,16 @@ def test_github_issues_are_asked_one_each_and_normalized():
     refs = _gh_refs(*reversed(asked), ("o/a", 1))
     found = GitHub("gh").work_items(session, refs)
     assert found == {
-        Ref("gh", 1, "o/a"): WorkItem(Ref("gh", 1, "o/a"), "open", "open", "a"),
-        Ref("gh", 2, "o/a"): WorkItem(Ref("gh", 2, "o/a"), "finished", "closed (completed)", "b"),
-        Ref("gh", 3, "o/a"): WorkItem(Ref("gh", 3, "o/a"), "removed", "closed (not_planned)", ""),
-        Ref("gh", 1, "o/b"): WorkItem(Ref("gh", 1, "o/b"), "finished", "closed (None)", ""),
-        Ref("gh", 2, "o/b"): WorkItem(Ref("gh", 2, "o/b"), "open", "weird", ""),
-        Ref("gh", 1, "o/c"): WorkItem(Ref("gh", 1, "o/c"), "open", "", "no state"),
+        Ref("gh", 1, "o/a"): WorkItem(Ref("gh", 1, "o/a"), WorkState.OPEN, "open", "a"),
+        Ref("gh", 2, "o/a"): WorkItem(
+            Ref("gh", 2, "o/a"), WorkState.FINISHED, "closed (completed)", "b"
+        ),
+        Ref("gh", 3, "o/a"): WorkItem(
+            Ref("gh", 3, "o/a"), WorkState.REMOVED, "closed (not_planned)", ""
+        ),
+        Ref("gh", 1, "o/b"): WorkItem(Ref("gh", 1, "o/b"), WorkState.FINISHED, "closed (None)", ""),
+        Ref("gh", 2, "o/b"): WorkItem(Ref("gh", 2, "o/b"), WorkState.OPEN, "weird", ""),
+        Ref("gh", 1, "o/c"): WorkItem(Ref("gh", 1, "o/c"), WorkState.OPEN, "", "no state"),
     }
     assert session.calls == [
         (f"https://api.github.com/repos/{repo}/issues/{n}", {}, 30) for repo, n in asked
@@ -224,10 +228,10 @@ def test_github_pull_requests_are_asked_on_the_ghes_host_and_normalized():
     refs = _gh_refs(("o/r", 1), ("o/r", 2), ("o/r", 3), ("o/r", 4), ("o/r", 5))
     found = GitHub("gh", "git.corp.example").pull_requests(session, refs)
     assert found == {
-        Ref("gh", 1, "o/r"): PullRequest(Ref("gh", 1, "o/r"), "open", "x"),
-        Ref("gh", 2, "o/r"): PullRequest(Ref("gh", 2, "o/r"), "draft", ""),
-        Ref("gh", 3, "o/r"): PullRequest(Ref("gh", 3, "o/r"), "merged", ""),
-        Ref("gh", 4, "o/r"): PullRequest(Ref("gh", 4, "o/r"), "abandoned", ""),
+        Ref("gh", 1, "o/r"): PullRequest(Ref("gh", 1, "o/r"), PrState.OPEN, "x"),
+        Ref("gh", 2, "o/r"): PullRequest(Ref("gh", 2, "o/r"), PrState.DRAFT, ""),
+        Ref("gh", 3, "o/r"): PullRequest(Ref("gh", 3, "o/r"), PrState.MERGED, ""),
+        Ref("gh", 4, "o/r"): PullRequest(Ref("gh", 4, "o/r"), PrState.ABANDONED, ""),
     }
     assert [c[0] for c in session.calls] == [
         f"https://git.corp.example/api/v3/repos/o/r/pulls/{n}" for n in range(1, 6)

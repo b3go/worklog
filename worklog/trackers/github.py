@@ -7,17 +7,13 @@ from dataclasses import dataclass
 
 from ..refs import Ref
 from .base import (
-    ABANDONED,
-    DRAFT,
-    FINISHED,
-    MERGED,
-    OPEN,
-    REMOVED,
     TIMEOUT_SECONDS,
     HttpSession,
+    PrState,
     PullRequest,
     TrackerError,
     WorkItem,
+    WorkState,
     json_object,
 )
 
@@ -32,18 +28,19 @@ def api_url(host: str) -> str:
     return PUBLIC_API if host == PUBLIC_HOST else f"https://{host}/api/v3"
 
 
-def _issue_state(payload: dict) -> tuple[str, str]:
+def _issue_state(payload: dict) -> tuple[WorkState, str]:
     raw = str(payload.get("state", ""))
     if raw != "closed":
-        return OPEN, raw
+        return WorkState.OPEN, raw
     reason = payload.get("state_reason")
-    return (REMOVED if reason == "not_planned" else FINISHED), f"{raw} ({reason})"
+    state = WorkState.REMOVED if reason == "not_planned" else WorkState.FINISHED
+    return state, f"{raw} ({reason})"
 
 
-def _pull_state(payload: dict) -> str:
+def _pull_state(payload: dict) -> PrState:
     if payload.get("state") == "closed":
-        return MERGED if payload.get("merged_at") else ABANDONED
-    return DRAFT if payload.get("draft") is True else OPEN
+        return PrState.MERGED if payload.get("merged_at") else PrState.ABANDONED
+    return PrState.DRAFT if payload.get("draft") is True else PrState.OPEN
 
 
 @dataclass(frozen=True)
