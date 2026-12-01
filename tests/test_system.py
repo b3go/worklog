@@ -348,7 +348,7 @@ def test_repair_worktrees_repairs_then_verifies_each_worktree():
     )
     DiskOps(git).repair_worktrees(main, (wt1, wt2))
     assert git.calls == [
-        (main, ("worktree", "repair", "/w/1", "/w/2")),
+        (main, ("worktree", "repair", str(wt1), str(wt2))),
         (wt1, ("rev-parse", "--git-dir")),
         (wt2, ("rev-parse", "--git-dir")),
     ]

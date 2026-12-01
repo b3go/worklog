@@ -656,6 +656,27 @@ def test_relocate_archive_moves_the_archive_list_too(env):
     assert (root / "_archive" / "a").is_dir() and not (root / "old" / "a").exists()
 
 
+def test_relocate_dry_run_lists_each_link_it_would_repoint(env, monkeypatch):
+    root = env.home / "src"
+    write_layout(env, {"root": str(root), "groups": {"g": {}}, "archive": {"old/a": "a"}})
+    (root / "old" / "a").mkdir(parents=True)
+    looked_in = []
+
+    def updates(directory, moves):
+        looked_in.append(directory)
+        return [(directory / "mine", "/new/skill")]
+
+    monkeypatch.setattr(layout_commands, "symlink_updates", updates)
+    assert run(env, "relocate", "--archive") == (
+        0,
+        f"move      {root / 'old' / 'a'} -> {root / '_archive' / 'a'}\n"
+        f"symlinks  {env.claude_dir / 'skills'} (1 moved paths)\n"
+        "  would repoint mine -> /new/skill\n"
+        "dry run; pass --apply to execute\n",
+    )
+    assert looked_in == [env.claude_dir / "skills"]
+
+
 def test_relocate_apply_stops_with_exit_1_when_a_step_fails(env, monkeypatch):
     root = populate_relocation(env)
 
