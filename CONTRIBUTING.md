@@ -37,7 +37,7 @@ above, with the tools from `requirements-dev.txt` installed by uv 0.13.7.
 | Workflow | When | Job | What |
 |---|---|---|---|
 | `ci.yml` | push to `main`, pull requests, manual | `lint` | `ruff check` and `ruff format --check` |
-| | | `test (<os>, <python>)` | pytest at 100 % line and branch coverage on Ubuntu, macOS and Windows × Python 3.12 and 3.14 |
+| | | `test (<os>, <python>)` | pytest at 100 % line and branch coverage on Ubuntu and Windows with Python 3.12 and 3.14, and on macOS with 3.14 |
 | | pull requests only | `commits` | `.github/scripts/check-commits.sh`: every commit header is a Conventional Commit of at most 100 characters |
 | `mutation.yml` | Mondays 03:17 UTC, manual | `mutmut` | the mutmut run above; fails below 97.5 % |
 
