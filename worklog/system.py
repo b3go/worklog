@@ -13,7 +13,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
-from .defaults import DEFAULT_BRANCHES, DONE_DIR
+from .defaults import DONE_DIR
 from .drift import BranchFacts, snapshot_boundary, split_entry
 from .errors import GitError, WorklogError
 from .paths import remap_path, rewrite_history_lines
@@ -170,12 +170,6 @@ class DriftProbe:
             is not None
         )
 
-    def _resolve(self, main: Path, branch: str) -> str:
-        """``branch``, or the default branch of a plain ``repo`` entry; ``""`` if none."""
-        if branch:
-            return branch if self._has_branch(main, branch) else ""
-        return next((b for b in DEFAULT_BRANCHES if self._has_branch(main, b)), "")
-
     def _dirty(self, checkouts: list[Path], branch: str) -> bool:
         for checkout in checkouts:
             head = self._run(checkout, ["rev-parse", "--abbrev-ref", "HEAD"])
@@ -190,13 +184,12 @@ class DriftProbe:
 
     def facts(self, group_dir: Path, entry: str, updated: dt.date) -> BranchFacts | None:
         """The facts for a ``repos:`` entry of an item in ``group_dir``, whose
-        snapshot is from day ``updated``."""
-        repo, wanted = split_entry(entry)
+        snapshot is from day ``updated``. A plain ``repo`` names no branch of
+        the item's own, and its shared default branch moves with everyone's
+        work: no signal, and git is not asked."""
+        repo, branch = split_entry(entry)
         main = group_dir / repo
-        if not (main / ".git").exists():
-            return None
-        branch = self._resolve(main, wanted)
-        if not branch:
+        if not branch or not (main / ".git").exists() or not self._has_branch(main, branch):
             return None
         boundary = snapshot_boundary(updated)
         log = self._run(
