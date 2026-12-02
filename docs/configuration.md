@@ -9,9 +9,9 @@ A `python` auth factory for an on-prem Azure DevOps Server, and tokens kept
 in the OS keyring, need extra packages in the tool's environment:
 
 ```sh
-uv tool install --from 'worklog[ado-server] @ git+https://github.com/b3go/worklog@v0.2.0' worklog            # requests, requests-ntlm, keyring
-uv tool install --from 'worklog[ado-server,kerberos] @ git+https://github.com/b3go/worklog@v0.2.0' worklog   # also requests-gssapi
-uv tool install --from 'worklog[keyring] @ git+https://github.com/b3go/worklog@v0.2.0' worklog               # keyring only
+uv tool install --from 'worklog[ado-server] @ git+https://github.com/b3go/worklog@v0.2.1' worklog            # requests, requests-ntlm, keyring
+uv tool install --from 'worklog[ado-server,kerberos] @ git+https://github.com/b3go/worklog@v0.2.1' worklog   # also requests-gssapi
+uv tool install --from 'worklog[keyring] @ git+https://github.com/b3go/worklog@v0.2.1' worklog               # keyring only
 ```
 
 `kerberos` builds `gssapi` from source on Linux: install the Kerberos headers

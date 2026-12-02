@@ -33,7 +33,7 @@ it need not rediscover them. See [Hooks and sessions](docs/hooks.md).
 ## Install
 
 ```sh
-uv tool install --from 'git+https://github.com/b3go/worklog@v0.2.0' worklog
+uv tool install --from 'git+https://github.com/b3go/worklog@v0.2.1' worklog
 ```
 
 This puts `worklog` on `PATH` (`~/.local/bin`, on Windows
@@ -41,7 +41,7 @@ This puts `worklog` on `PATH` (`~/.local/bin`, on Windows
 name. For an on-prem Azure DevOps Server with Kerberos login:
 
 ```sh
-uv tool install --from 'worklog[ado-server,kerberos] @ git+https://github.com/b3go/worklog@v0.2.0' worklog
+uv tool install --from 'worklog[ado-server,kerberos] @ git+https://github.com/b3go/worklog@v0.2.1' worklog
 ```
 
 Other extras and the Kerberos build requirements:
