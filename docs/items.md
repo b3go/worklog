@@ -112,13 +112,14 @@ not looked up.
 
 A snapshot goes stale when work moves on and nobody rewrites it. Drift is
 detected from git, not from anyone's memory. For each `repos:` entry
-`repo@branch` of an open item (a plain `repo` means its default branch,
-`main` else `master`), the checkout is `<group folder>/<repo>`; its linked
-worktrees `<group folder>/worktrees/<repo>--*` are looked at too, for
+`repo@branch` of an open item, the checkout is `<group folder>/<repo>`; its
+linked worktrees `<group folder>/worktrees/<repo>--*` are looked at too, for
 uncommitted changes on that branch. The item **drifts** when the branch has
 commits authored after the day of `updated` (from 00:00 UTC of the next day
 on), and is fresh otherwise. Uncommitted tracked changes in a checkout on the
-branch are added to the message but are no drift on their own.
+branch are added to the message but are no drift on their own. A plain `repo`
+entry is not checked: its default branch is shared, and every merge there,
+the item's or not, would count.
 
 The probe only runs read-only git (`rev-parse`, `log --since`, `status
 --porcelain` without optional locks), each call with a 3 second timeout. A

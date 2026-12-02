@@ -2,7 +2,8 @@
 
 ``system.DriftProbe`` asks git; this module only turns the facts into a
 verdict and the messages. An item drifts when a branch named in ``repos:`` has
-commits authored after the day of the item's ``updated``.
+commits authored after the day of the item's ``updated``; a plain ``repo``
+names no branch and gives no signal.
 """
 
 from __future__ import annotations

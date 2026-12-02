@@ -1349,16 +1349,11 @@ def test_drift_probe_asks_nothing_about_changes_when_there_are_no_new_commits(tm
     assert facts == BranchFacts("app", "feat/x", (), False)
 
 
-def test_drift_probe_resolves_a_plain_repo_to_main_then_master(tmp_path):
+def test_drift_probe_asks_git_nothing_about_a_plain_repo(tmp_path):
     group = _drift_group(tmp_path)
-    git = _fake(
-        _verify(group, "main", 1),
-        _verify(group, "master"),
-        _log(group, "master", BOUNDARY + 1),
-        _head(group / "app", "feature"),
-    )
-    facts = DriftProbe(git).facts(group, "app", DRIFT_DAY)
-    assert facts == BranchFacts("app", "master", (BOUNDARY + 1,), False)
+    probe = DriftProbe(FakeGit.forbidden())
+    assert probe.facts(group, "app", DRIFT_DAY) is None
+    assert probe.calls == 0
 
 
 def test_drift_probe_gives_no_signal_without_a_checkout_or_a_branch(tmp_path):
