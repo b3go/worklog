@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import TextIO
 
 from .backup import DEFAULT_KEEP
-from .check_cmds import CHECK_DAYS, cmd_backup, cmd_check, cmd_digest
+from .check_cmds import CHECK_DAYS, cmd_backup, cmd_check, cmd_dashboard, cmd_digest
 from .config import Config, ConfigError, config_path, load_config
 from .datadir import DataDirError, data_dir_candidate, resolve_data_dir
 from .defaults import CLI, ITEMS_DIR
@@ -52,6 +52,7 @@ COMMANDS: dict[str, Command] = {
     "close": cmd_close,
     "check": cmd_check,
     "digest": cmd_digest,
+    "dashboard": cmd_dashboard,
     "backup": cmd_backup,
     "commit": cmd_commit,
     "precommit": cmd_precommit,
@@ -129,8 +130,11 @@ def build_parser(
     )
     check.add_argument("--days", type=int, default=CHECK_DAYS, help="session look-back window")
     check.add_argument("--fix", action="store_true", help=FIX_HELP)
-    digest = sub.add_parser("digest", help="run the full check and write .state/digest.md")
+    digest = sub.add_parser(
+        "digest", help="run the full check; write .state/digest.md and the dashboard"
+    )
     digest.add_argument("--fix", action="store_true", help=FIX_HELP)
+    sub.add_parser("dashboard", help="write the open items as .state/dashboard.html")
     backup = sub.add_parser("backup", help="archive the repo and .state/ into a folder")
     backup.add_argument("--dest", help="existing folder (default: $WORKLOG_BACKUP_DIR)")
     backup.add_argument("--keep", type=int, default=DEFAULT_KEEP, help="archives to keep")

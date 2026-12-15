@@ -108,6 +108,10 @@ class Env:
     def digest_json_file(self) -> Path:
         return self.worklog_dir / ".state" / "digest.json"
 
+    @property
+    def dashboard_file(self) -> Path:
+        return self.worklog_dir / ".state" / "dashboard.html"
+
     def session(self, name: str) -> HttpSession:
         """A logged-in session for the tracker ``name``."""
         if self.tracker_session is not None:

@@ -48,6 +48,7 @@ from conftest import (
 from worklog import cli, hook_cmds, layout_commands, setup_cmds
 from worklog import env as env_module
 from worklog.config import Config
+from worklog.digest import Finding, render_digest_json, structure_findings
 from worklog.encoding import project_dir_name
 from worklog.env import Env, configured_session, read_state
 from worklog.errors import GitError
@@ -1385,6 +1386,7 @@ def test_digest_overwrites_the_previous_digest_through_the_atomic_writer(env):
     digest_env = _ado_env(env, lambda name: RoutedSession({}))
     digest_env.write_file = lambda path, text: writes.append((path, text))
     assert run(digest_env, "digest")[0] == 0
+    dashboard = writes.pop()
     assert writes == [
         (
             env.worklog_dir / ".state" / "digest.md",
@@ -1396,6 +1398,8 @@ def test_digest_overwrites_the_previous_digest_through_the_atomic_writer(env):
             '{\n "generated": "2026-11-24 06:02",\n "findings": []\n}\n',
         ),
     ]
+    assert dashboard[0] == env.worklog_dir / ".state" / "dashboard.html"
+    assert "generated 2026-11-24 06:02" in dashboard[1]
 
 
 def _no_auth(name):
@@ -1839,10 +1843,10 @@ def test_run_hands_stdout_to_the_session_start_hook(env, monkeypatch, capsys):
 
 TOP_HELP = """\
 usage: worklog [-h] [--version]
-               {init,doctor,index,new,set,show,ready,attach,oneoff,close,check,digest,backup,commit,precommit,session-start,stop,config,inventory,relocate,rewrite-paths} ...
+               {init,doctor,index,new,set,show,ready,attach,oneoff,close,check,digest,dashboard,backup,commit,precommit,session-start,stop,config,inventory,relocate,rewrite-paths} ...
 
 positional arguments:
-  {init,doctor,index,new,set,show,ready,attach,oneoff,close,check,digest,backup,commit,precommit,session-start,stop,config,inventory,relocate,rewrite-paths}
+  {init,doctor,index,new,set,show,ready,attach,oneoff,close,check,digest,dashboard,backup,commit,precommit,session-start,stop,config,inventory,relocate,rewrite-paths}
     init                create the data directory and a starter config
     doctor              check the install, config, data dir and hooks
     index               regenerate INDEX.md (untracked)
@@ -1854,7 +1858,9 @@ positional arguments:
     oneoff              record a session as a deliberate one-off
     close               mark an item done, file it under items/_done, commit
     check               stale items, unlinked sessions, finished work, PRs
-    digest              run the full check and write .state/digest.md
+    digest              run the full check; write .state/digest.md and the
+                        dashboard
+    dashboard           write the open items as .state/dashboard.html
     backup              archive the repo and .state/ into a folder
     commit              commit one item as <type>(<group>/<slug>): <message>
     precommit           commit guard for the pre-commit hook
@@ -1872,10 +1878,10 @@ options:
 
 PLAIN_TOP_HELP = """\
 usage: worklog [-h] [--version]
-               {init,doctor,index,new,set,show,ready,attach,oneoff,close,check,digest,backup,commit,precommit,session-start,stop,config} ...
+               {init,doctor,index,new,set,show,ready,attach,oneoff,close,check,digest,dashboard,backup,commit,precommit,session-start,stop,config} ...
 
 positional arguments:
-  {init,doctor,index,new,set,show,ready,attach,oneoff,close,check,digest,backup,commit,precommit,session-start,stop,config}
+  {init,doctor,index,new,set,show,ready,attach,oneoff,close,check,digest,dashboard,backup,commit,precommit,session-start,stop,config}
     init                create the data directory and a starter config
     doctor              check the install, config, data dir and hooks
     index               regenerate INDEX.md (untracked)
@@ -1887,7 +1893,9 @@ positional arguments:
     oneoff              record a session as a deliberate one-off
     close               mark an item done, file it under items/_done, commit
     check               stale items, unlinked sessions, finished work, PRs
-    digest              run the full check and write .state/digest.md
+    digest              run the full check; write .state/digest.md and the
+                        dashboard
+    dashboard           write the open items as .state/dashboard.html
     backup              archive the repo and .state/ into a folder
     commit              commit one item as <type>(<group>/<slug>): <message>
     precommit           commit guard for the pre-commit hook
@@ -1973,6 +1981,12 @@ usage: worklog digest [-h] [--fix]
 options:
   -h, --help  show this help message and exit
   --fix       drop merged PRs from prs:, one commit per item
+""",
+    "dashboard": """\
+usage: worklog dashboard [-h]
+
+options:
+  -h, --help  show this help message and exit
 """,
     "backup": """\
 usage: worklog backup [-h] [--dest DEST] [--keep KEEP]
@@ -3403,3 +3417,73 @@ def test_close_of_an_item_with_a_small_folder_or_none_says_nothing_about_files(e
     (env.items_dir / "gitops" / "kube" / "n.md").write_text("n")
     for slug in ("kube", "bare"):
         assert "item folder" not in run(env, "close", slug, "--no-commit")[1]
+
+
+def _dashboard_env(env):
+    write_layout(env)
+    shown = replace(env, now=lambda: DIGEST_NOW)
+    shown.config = replace(env.config, wip_limit=1)
+    return shown, env.worklog_dir / ".state" / "dashboard.html"
+
+
+def test_dashboard_writes_the_open_items_with_links_into_the_data_directory(env):
+    write_item(env.items_dir, "kube", extra="work: [7]\n")
+    write_item(env.items_dir, "other")
+    shown, target = _dashboard_env(env)
+    assert run(shown, "dashboard") == (0, f"wrote {target}\n")
+    page = target.read_text(encoding="utf-8")
+    assert f'<a href="{env.worklog_dir.as_uri()}/items/gitops/kube.md">' in page
+    assert "https://ado.example.com/DefaultCollection/_workitems/edit/7" in page
+    assert '<span class="late">2 active (limit 1)</span>' in page
+    assert "generated 2026-11-24 06:02" in page
+
+
+def test_dashboard_lists_the_digest_findings_that_still_hold_on_their_item(env):
+    write_item(env.items_dir, "kube", updated="2026-11-01", extra="prs: [11]\n")
+    shown, target = _dashboard_env(env)
+    findings = [
+        Finding("PRs merged", "gitops/kube: PR !11 merged", "gitops/kube", "active", pr="ado:11"),
+        Finding("PRs merged", "gitops/kube: PR !12 merged", "gitops/kube", "active", pr="ado:12"),
+        Finding("stale", "gitops/kube: active but not updated", "gitops/kube", "active"),
+        Finding("finished", "gitops/gone: all work items finished", "gitops/gone", "active"),
+    ]
+    (env.worklog_dir / ".state").mkdir()
+    shown.digest_json_file.write_text(render_digest_json(DIGEST_NOW, findings))
+    assert run(shown, "dashboard")[0] == 0
+    assert "<ul><li>PR !11 merged</li></ul>" in target.read_text(encoding="utf-8")
+
+
+def test_dashboard_drops_the_findings_of_a_session_that_is_attached_or_a_one_off(env):
+    write_item(env.items_dir, "kube")
+    link(env, "kube", "aaaaaaaa1")
+    shown, target = _dashboard_env(env)
+    findings = [
+        Finding("unlinked sessions", "gitops/kube: session aaaaaaaa1 (t) mentions WI 7"),
+        Finding("unlinked sessions", "gitops/kube: session bbbbbbbb2 (t) mentions WI 7"),
+        Finding("unlinked sessions", "gitops/kube: session cccccccc3 (t) mentions WI 7"),
+    ]
+    structured = structure_findings(findings, shown.load()[0])
+    (env.worklog_dir / ".state").mkdir()
+    shown.digest_json_file.write_text(render_digest_json(DIGEST_NOW, structured))
+    run(shown, "oneoff", "--session", "cccccccc3", "--reason", "x")
+    assert run(shown, "dashboard")[0] == 0
+    page = target.read_text(encoding="utf-8")
+    assert ("aaaaaaaa1" in page, "bbbbbbbb2" in page, "cccccccc3" in page) == (False, True, False)
+
+
+def test_dashboard_without_a_digest_or_with_an_unreadable_one_has_no_findings(env):
+    write_item(env.items_dir, "kube")
+    shown, target = _dashboard_env(env)
+    assert run(shown, "dashboard")[0] == 0
+    (env.worklog_dir / ".state" / "digest.json").write_text("not json")
+    assert run(shown, "dashboard")[0] == 0
+    assert "<ul>" not in target.read_text(encoding="utf-8")
+
+
+def test_digest_with_fix_writes_the_dashboard_from_the_items_as_fixed(env):
+    write_item(env.items_dir, "rollout", extra="prs: [11, 13]\n")
+    fixing, _ = _fix_env(env, done(), done(), done(), p11="completed", p13="abandoned")
+    assert run(fixing, "digest", "--fix")[0] == 0
+    page = (env.worklog_dir / ".state" / "dashboard.html").read_text(encoding="utf-8")
+    assert '<p class="refs">PRs !13</p>' in page
+    assert "<ul><li>PR !13 abandoned; update the item and drop it from prs:</li></ul>" in page
