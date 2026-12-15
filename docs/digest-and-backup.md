@@ -64,6 +64,29 @@ Digest 06:02: 7 findings (2 PRs merged, 1 due, 1 stale, …) — `worklog check`
 - shop/search-rollout: PR !19063 completed; update the item
 ```
 
+### Dashboard
+
+`worklog dashboard` writes `.state/dashboard.html` (untracked), one
+self-contained page to open in a browser; `worklog digest` writes it too, so
+a scheduled digest keeps it current. It shows the open items in three
+columns, with the parked ones folded away below:
+
+| Column | Items | Order |
+|---|---|---|
+| Needs you | waiting with `owner: me` | oldest `next_check` first |
+| Active | `active` | most recently updated first |
+| Waiting on others | the other waiting items | oldest `next_check` first |
+| Parked | `parked` | earliest `revisit` first |
+
+A card has the title (a link to the item file), `group/slug`, the date that
+matters for its status, `waiting_on`, open blockers, the work items and PRs
+(linked where the tracker has a URL) and the resume point: the line of
+`State & next steps` that starts with `Next`, else its first line. A stale,
+due or to-revisit item has a red edge. Below that come the findings of the
+last digest that still hold for the item, without the stale, due and revisit
+ones the card shows already. The summary line marks the active count when it
+is above the WIP limit.
+
 ### Scheduling the digest
 
 Run `worklog digest` once a working day, before you start. The scheduler has

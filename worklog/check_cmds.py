@@ -18,17 +18,20 @@ from .checks import (
     unlinked_session_findings,
     wip_findings,
 )
+from .dashboard import View, card_findings, render_dashboard
 from .digest import (
     Finding,
     counts_text,
     labelled,
+    parse_digest_json,
     render_digest,
     render_digest_json,
+    still_applies,
     structure_findings,
 )
 from .drift import finding_text, layout_drift
 from .edits import parse_assignment
-from .env import Env
+from .env import Env, read_state
 from .errors import GitError, WorklogError
 from .fixes import drop_message, merged_pr_drops, without_fixed
 from .frontmatter import OPEN_STATUSES
@@ -41,7 +44,7 @@ from .items import (
     item_paths,
     unclosed_done_findings,
 )
-from .ledger import effective_oneoffs
+from .ledger import attached_ids, effective_oneoffs
 from .lookups import Lookup, look_up, lookup_findings, ref_findings, wanted
 from .refs import normalize
 from .sessions import link_findings
@@ -176,7 +179,31 @@ def cmd_digest(env: Env, args: argparse.Namespace, out: TextIO) -> int:
     env.write_file(
         env.digest_json_file, render_digest_json(now, structure_findings(findings, items))
     )
+    write_dashboard(env)
     print(f"wrote {env.digest_file}; findings: {counts_text(findings)}", file=out)
+    return 0
+
+
+def write_dashboard(env: Env) -> None:
+    """The open items as ``.state/dashboard.html``, with the findings of the
+    last digest that still hold."""
+    items = env.load()[0]
+    gone = attached_ids(items) | set(env.oneoffs())
+    by_ref = {i.ref: i for i in items}
+    default = env.config.default_tracker
+    parsed = parse_digest_json(read_state(env.digest_json_file))
+    findings = parsed[1] if parsed else []
+    kept = [f for f in findings if still_applies(f, by_ref, env.today, gone, default)]
+    view = View(env.today, env.config.catalog(), env.worklog_dir.as_uri(), card_findings(kept))
+    env.dashboard_file.parent.mkdir(exist_ok=True)
+    env.write_file(
+        env.dashboard_file, render_dashboard(items, view, env.now(), env.config.wip_limit)
+    )
+
+
+def cmd_dashboard(env: Env, args: argparse.Namespace, out: TextIO) -> int:
+    write_dashboard(env)
+    print(f"wrote {env.dashboard_file}", file=out)
     return 0
 
 

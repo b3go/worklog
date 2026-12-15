@@ -19,7 +19,8 @@ An `<item>` is `group/slug`, or just the slug when it is unambiguous.
 | `worklog commit <item> "<message>" [--type docs] [--set key=value ...]` | commit one item as `<type>(<group>/<slug>): <message>`; `--set` changes frontmatter keys in the same commit | [Hooks](hooks.md#working-in-a-session) |
 | `worklog precommit` | the commit guard the pre-commit hook runs | [Contributing](../CONTRIBUTING.md#commit-guard) |
 | `worklog check [--no-trackers] [--days N] [--fix]` | findings across items, sessions and trackers; `--fix` drops merged PRs from `prs:` | [check](#check) |
-| `worklog digest [--fix]` | run the full check and write the untracked `.state/digest.md`; `--fix` as for `check` | [Digest](digest-and-backup.md#daily-digest) |
+| `worklog digest [--fix]` | run the full check, write the untracked `.state/digest.md` and the dashboard; `--fix` as for `check` | [Digest](digest-and-backup.md#daily-digest) |
+| `worklog dashboard` | write the open items as the untracked `.state/dashboard.html` | [Dashboard](digest-and-backup.md#dashboard) |
 | `worklog backup [--dest DIR] [--keep N]` | write a tar.gz of the repo bundle and `.state/` into `DIR` (default `$WORKLOG_BACKUP_DIR`), keep the newest `N` (default 7) | [Backup](digest-and-backup.md#backup) |
 | `worklog config [--check]` | print the effective config without secrets; `--check` also validates it | [Config file](configuration.md#config-file) |
 | `worklog session-start`, `worklog stop` | the Claude Code hooks; they read the hook's JSON on stdin and never fail a session | [Hooks](hooks.md) |
