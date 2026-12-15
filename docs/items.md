@@ -186,6 +186,12 @@ links the session, and the item (with `sessions.tsv`) is committed as
 - Any other key, a bad value or an item under `_done` is an error, and
   nothing is written.
 
+To change keys together with a rewritten `State & next steps`, pass them to
+`commit` instead, so the state change is one commit:
+`worklog commit <item> "prod waits for sign-off" --set status=waiting --set
+waiting_on="Sam" --set next_check=2026-11-27`. `--set` takes what `set`
+takes, one assignment each; a bad one writes and commits nothing.
+
 `set` then sets `updated` to today, puts the keys in the order shown in the
 example above, writes the file atomically (the body stays byte for byte) and
 commits it as `chore(<group>/<slug>): set <keys>` (`--message` replaces
@@ -218,6 +224,9 @@ as one item, `chore(<group>/<slug>): close` unless `--message` gives the
 text. It refuses an item that is already under `_done`. The folder moves
 first and the file last (an atomic rename), so a crash leaves the old
 layout or the new one; rerun `close` to finish a half-done move.
+
+When the item's folder holds more than 20 files, the checklist says so: they
+all stay in git under `items/_done/`, so move raw data elsewhere first.
 
 Before moving, it prints a checklist and edits no other repo: the item's
 `Decisions & gotchas` bullets, to promote the lasting ones to the repo they

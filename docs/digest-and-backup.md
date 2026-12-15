@@ -43,6 +43,12 @@ re-checks. A tracker that cannot be reached or logged in to is one `tracker
 failed` finding; the other trackers' findings still count. It exits 0 with
 findings and fails only when the file cannot be written.
 
+`worklog digest --fix` first drops merged PRs from the items' `prs:`, as
+[`check --fix`](commands.md#check) does, and writes the digest without
+those findings. To let the scheduled run do it, add `--fix` to its command
+(systemd: `systemctl --user edit worklog-digest.service`, an empty
+`ExecStart=` line and the new one).
+
 The SessionStart hook reads those files, never a tracker or transcripts. When
 the digest is from today or yesterday, it first drops the findings that no
 longer hold against the current items, attachments and one-offs, then

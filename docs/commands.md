@@ -16,10 +16,10 @@ An `<item>` is `group/slug`, or just the slug when it is unambiguous.
 | `worklog attach <item> --session <id> [--no-commit]` | link a session to an item in `sessions.tsv` and commit it | [Hooks](hooks.md#working-in-a-session) |
 | `worklog oneoff --session <id> [--reason "..."]` | record a session as a deliberate one-off | [Hooks](hooks.md#working-in-a-session) |
 | `worklog close <item> [--message "..."] [--no-commit]` | set `done`, move the item to `items/_done/<group>/`, commit; prints the close-out checklist | [Items](items.md#closing-an-item) |
-| `worklog commit <item> "<message>" [--type docs]` | commit one item as `<type>(<group>/<slug>): <message>` | [Hooks](hooks.md#working-in-a-session) |
+| `worklog commit <item> "<message>" [--type docs] [--set key=value ...]` | commit one item as `<type>(<group>/<slug>): <message>`; `--set` changes frontmatter keys in the same commit | [Hooks](hooks.md#working-in-a-session) |
 | `worklog precommit` | the commit guard the pre-commit hook runs | [Contributing](../CONTRIBUTING.md#commit-guard) |
-| `worklog check [--no-trackers] [--days N]` | findings across items, sessions and trackers | [check](#check) |
-| `worklog digest` | run the full check and write the untracked `.state/digest.md` | [Digest](digest-and-backup.md#daily-digest) |
+| `worklog check [--no-trackers] [--days N] [--fix]` | findings across items, sessions and trackers; `--fix` drops merged PRs from `prs:` | [check](#check) |
+| `worklog digest [--fix]` | run the full check and write the untracked `.state/digest.md`; `--fix` as for `check` | [Digest](digest-and-backup.md#daily-digest) |
 | `worklog backup [--dest DIR] [--keep N]` | write a tar.gz of the repo bundle and `.state/` into `DIR` (default `$WORKLOG_BACKUP_DIR`), keep the newest `N` (default 7) | [Backup](digest-and-backup.md#backup) |
 | `worklog config [--check]` | print the effective config without secrets; `--check` also validates it | [Config file](configuration.md#config-file) |
 | `worklog session-start`, `worklog stop` | the Claude Code hooks; they read the hook's JSON on stdin and never fail a session | [Hooks](hooks.md) |
@@ -43,8 +43,9 @@ again at any time:
   directory](configuration.md#data-directory)) and runs
   `git init --initial-branch=main` in it unless it is a repo already;
 - creates `items/` and an empty `sessions.tsv` when missing;
-- adds `.state/` and `INDEX.md` to `.gitignore` when missing, and commits
-  `.gitignore` as `chore: ignore worklog state` (a failed commit exits 1);
+- adds `.state/`, `INDEX.md` and `inventory/` to `.gitignore` when missing,
+  and commits `.gitignore` as `chore: ignore worklog state` (a failed commit
+  exits 1);
 - writes the commit guard to the repo's `pre-commit` hook, in the hooks
   folder git uses (`core.hooksPath` counts). Another `pre-commit` hook is
   left alone, and so is a hooks folder outside `DIR`; both are a warning;
@@ -75,3 +76,12 @@ the limit, long state sections, snapshots behind their branches (`drift`),
 references no tracker resolves, unattached sessions (see [Session
 ledger](hooks.md#session-ledger)), finished work items, merged or abandoned
 PRs. `--no-trackers` skips the tracker lookups.
+
+`--fix` repairs the one finding that needs no judgement: a merged PR still
+listed in an item's `prs:`. It removes the PR, sets `updated` and commits
+the item as `chore(<group>/<slug>): drop merged PRs <ids>`, one commit per
+item, and leaves the finding out of the report. An item file with
+uncommitted changes is left alone (a session is rewriting it), and a failed
+write or commit is one line; the finding stays in both cases. Abandoned and
+unknown PRs, finished work items and everything else stay findings: they
+need a look at the item. The item's `State & next steps` is not touched.
