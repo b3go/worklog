@@ -1142,6 +1142,139 @@ def test_check_reports_completed_and_abandoned_prs_of_open_items_after_work_item
     assert session.calls == [WI_URL, PR_URL.format(11), PR_URL.format(12), PR_URL.format(13)]
 
 
+def _fix_env(env, *git_results, **routes):
+    """An env whose tracker answers ``routes`` (PR id -> status) and whose
+    git answers ``git_results`` in order."""
+    table = {PR_URL.format(pr[1:]): (200, {"status": status}) for pr, status in routes.items()}
+    fixing = _ado_env(env, lambda name: RoutedSession(table))
+    return fixing, fake_git(fixing, *git_results)
+
+
+def test_check_with_fix_drops_the_merged_prs_in_one_commit_and_keeps_the_other_findings(env):
+    path = write_item(
+        env.items_dir, "rollout", updated="2026-11-20", extra="prs: [11, 12, 13, 14]\n"
+    )
+    fixing, git = _fix_env(
+        env, done(), done(), done(), p11="completed", p12="active", p13="abandoned", p14="completed"
+    )
+    header = "chore(gitops/rollout): drop merged PRs 11, 14"
+    assert run(fixing, "check", "--fix") == (
+        0,
+        f"{header}\n"
+        "gitops/rollout: PR !13 abandoned; update the item and drop it from prs:\n"
+        "1 findings\n",
+    )
+    file = "items/gitops/rollout.md"
+    assert git.calls == [
+        (env.worklog_dir, ["status", "--porcelain", "--", file]),
+        (env.worklog_dir, ["add", "--", file]),
+        (env.worklog_dir, ["commit", "-m", header, "--", file]),
+    ]
+    assert "group: gitops\nprs: [12, 13]\nupdated: 2026-11-24\n---\n" in path.read_text()
+
+
+def test_check_with_fix_commits_each_item_on_its_own(env):
+    write_item(env.items_dir, "a", extra="prs: [11]\n")
+    write_item(env.items_dir, "b", extra="prs: [12]\n")
+    fixing, git = _fix_env(env, *[done()] * 6, p11="completed", p12="completed")
+    assert run(fixing, "check", "--fix") == (
+        0,
+        "chore(gitops/a): drop merged PRs 11\nchore(gitops/b): drop merged PRs 12\n0 findings\n",
+    )
+    assert [call[1][-1] for call in git.calls] == ["items/gitops/a.md"] * 3 + [
+        "items/gitops/b.md"
+    ] * 3
+
+
+def test_check_with_fix_leaves_an_item_with_uncommitted_changes_alone(env):
+    path = write_item(env.items_dir, "rollout", extra="prs: [11]\n")
+    before = path.read_text()
+    fixing, git = _fix_env(env, done(stdout=" M items/gitops/rollout.md\n"), p11="completed")
+    assert run(fixing, "check", "--fix") == (
+        0,
+        "gitops/rollout: uncommitted changes; merged PRs stay in prs:\n"
+        "gitops/rollout: PR !11 merged; update the item and drop it from prs:\n"
+        "1 findings\n",
+    )
+    assert (path.read_text(), len(git.calls)) == (before, 1)
+
+
+def test_check_with_fix_keeps_the_finding_when_the_commit_fails(env):
+    write_item(env.items_dir, "rollout", extra="prs: [11]\n")
+    fixing, _ = _fix_env(env, done(), done(1, stderr="fatal: no"), p11="completed")
+    assert run(fixing, "check", "--fix") == (
+        0,
+        "git add failed:\nfatal: no\n"
+        "gitops/rollout: PR !11 merged; update the item and drop it from prs:\n"
+        "1 findings\n",
+    )
+
+
+def test_check_with_fix_keeps_the_finding_when_git_cannot_run(env):
+    path = write_item(env.items_dir, "rollout", extra="prs: [11]\n")
+    before = path.read_text()
+    fixing, _ = _fix_env(env, p11="completed")
+
+    def no_git():
+        raise GitError("git not found on PATH")
+
+    fixing.git = no_git
+    assert run(fixing, "check", "--fix") == (
+        0,
+        "gitops/rollout: merged PRs not dropped: git not found on PATH\n"
+        "gitops/rollout: PR !11 merged; update the item and drop it from prs:\n"
+        "1 findings\n",
+    )
+    assert path.read_text() == before
+
+
+def test_check_with_fix_keeps_the_finding_when_the_item_cannot_be_written(env):
+    write_item(env.items_dir, "rollout", extra="prs: [11]\n")
+    fixing, git = _fix_env(env, done(), p11="completed")
+
+    def full_disk(target, text):
+        raise OSError("disk full")
+
+    fixing.write_file = full_disk
+    assert run(fixing, "check", "--fix") == (
+        0,
+        "gitops/rollout: merged PRs not dropped: disk full\n"
+        "gitops/rollout: PR !11 merged; update the item and drop it from prs:\n"
+        "1 findings\n",
+    )
+    assert len(git.calls) == 1
+
+
+def test_check_without_fix_never_asks_git_and_changes_no_item(env):
+    path = write_item(env.items_dir, "rollout", extra="prs: [11]\n")
+    before = path.read_text()
+    fixing, git = _fix_env(env, p11="completed")
+    assert run(fixing, "check")[1].endswith("1 findings\n")
+    assert (path.read_text(), git.calls) == (before, [])
+
+
+def test_digest_with_fix_drops_the_merged_prs_and_leaves_them_out_of_the_digest(env):
+    path = write_item(env.items_dir, "rollout", extra="prs: [11, 13]\n")
+    fixing, _ = _fix_env(env, done(), done(), done(), p11="completed", p13="abandoned")
+    target = env.worklog_dir / ".state" / "digest.md"
+    assert run(fixing, "digest", "--fix") == (
+        0,
+        "chore(gitops/rollout): drop merged PRs 11\n"
+        f"wrote {target}; findings: 1 (1 PRs abandoned)\n",
+    )
+    assert "prs: [13]\n" in path.read_text()
+    assert "merged" not in target.read_text(encoding="utf-8")
+    stored = json.loads((env.worklog_dir / ".state" / "digest.json").read_text())
+    assert [f["kind"] for f in stored["findings"]] == ["PRs abandoned"]
+
+
+def test_digest_without_fix_reports_the_merged_pr_and_never_asks_git(env):
+    write_item(env.items_dir, "rollout", extra="prs: [11]\n")
+    fixing, git = _fix_env(env, p11="completed")
+    assert run(fixing, "digest")[1].endswith("findings: 1 (1 PRs merged)\n")
+    assert git.calls == []
+
+
 def test_check_still_fails_when_a_pr_lookup_fails(env):
     write_item(env.items_dir, "rollout", extra="prs: [11]\n")
     session = RoutedSession({PR_URL.format(11): (500, {})})
@@ -1826,18 +1959,20 @@ options:
   -h, --help  show this help message and exit
 """,
     "check": """\
-usage: worklog check [-h] [--no-trackers] [--days DAYS]
+usage: worklog check [-h] [--no-trackers] [--days DAYS] [--fix]
 
 options:
   -h, --help     show this help message and exit
   --no-trackers  skip the work item and PR lookups
   --days DAYS    session look-back window
+  --fix          drop merged PRs from prs:, one commit per item
 """,
     "digest": """\
-usage: worklog digest [-h]
+usage: worklog digest [-h] [--fix]
 
 options:
   -h, --help  show this help message and exit
+  --fix       drop merged PRs from prs:, one commit per item
 """,
     "backup": """\
 usage: worklog backup [-h] [--dest DEST] [--keep KEEP]
@@ -1870,7 +2005,8 @@ options:
   -h, --help  show this help message and exit
 """,
     "commit": """\
-usage: worklog commit [-h] [--type {chore,docs,fix,feat}] item message
+usage: worklog commit [-h] [--type {chore,docs,fix,feat}] [--set key=value]
+                      item message
 
 positional arguments:
   item                  slug or group/slug
@@ -1879,6 +2015,8 @@ positional arguments:
 options:
   -h, --help            show this help message and exit
   --type {chore,docs,fix,feat}
+  --set key=value       also change this frontmatter key, as `set` does;
+                        repeatable
 """,
     "precommit": """\
 usage: worklog precommit [-h]
@@ -3239,3 +3377,29 @@ def test_backup_prunes_nothing_when_the_bundle_does_not_verify(env, dest):
 def test_env_defaults_to_the_real_sleep_and_now(env):
     plain = Env(env.worklog_dir, env.claude_dir, env.home, TODAY)
     assert (plain.sleep, plain.now) == (time.sleep, dt.datetime.now)
+
+
+def test_close_says_when_the_item_folder_holds_many_files(env):
+    write_layout(env)
+    write_item(env.items_dir, "kube")
+    folder = env.items_dir / "gitops" / "kube"
+    (folder / "data").mkdir(parents=True)
+    for number in range(20):
+        (folder / f"{number}.txt").write_text("x")
+    (folder / "data" / "raw.csv").write_text("x")
+    out = run(env, "close", "kube", "--no-commit")[1]
+    assert out.splitlines()[3:6] == [
+        "",
+        "The item folder holds 21 files; all of them stay in git under items/_done.",
+        "Move raw data elsewhere and keep only what a later reader needs.",
+    ]
+
+
+def test_close_of_an_item_with_a_small_folder_or_none_says_nothing_about_files(env):
+    write_layout(env)
+    write_item(env.items_dir, "kube")
+    write_item(env.items_dir, "bare")
+    (env.items_dir / "gitops" / "kube").mkdir()
+    (env.items_dir / "gitops" / "kube" / "n.md").write_text("n")
+    for slug in ("kube", "bare"):
+        assert "item folder" not in run(env, "close", slug, "--no-commit")[1]

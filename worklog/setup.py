@@ -13,7 +13,7 @@ from typing import Any, TypeGuard
 
 from .defaults import CLI
 
-GITIGNORE_LINES = (".state/", "INDEX.md")
+GITIGNORE_LINES = (".state/", "INDEX.md", "inventory/")
 HOOK_COMMAND = f"{CLI} precommit"
 # Git runs hooks through sh on every platform (Git for Windows ships one),
 # so this is the one hook text that works everywhere.

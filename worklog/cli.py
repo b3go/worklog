@@ -66,6 +66,7 @@ COMMANDS: dict[str, Command] = {
 HOOKS: dict[str, HookCommand] = {"session-start": cmd_session_start, "stop": cmd_stop}
 # Options that print and exit before any command needs the data directory.
 NO_DATA_OPTIONS = ("-h", "--help", "--version")
+FIX_HELP = "drop merged PRs from prs:, one commit per item"
 
 
 def _add_item_commands(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
@@ -127,7 +128,9 @@ def build_parser(
         "--no-trackers", action="store_true", help="skip the work item and PR lookups"
     )
     check.add_argument("--days", type=int, default=CHECK_DAYS, help="session look-back window")
-    sub.add_parser("digest", help="run the full check and write .state/digest.md")
+    check.add_argument("--fix", action="store_true", help=FIX_HELP)
+    digest = sub.add_parser("digest", help="run the full check and write .state/digest.md")
+    digest.add_argument("--fix", action="store_true", help=FIX_HELP)
     backup = sub.add_parser("backup", help="archive the repo and .state/ into a folder")
     backup.add_argument("--dest", help="existing folder (default: $WORKLOG_BACKUP_DIR)")
     backup.add_argument("--keep", type=int, default=DEFAULT_KEEP, help="archives to keep")
@@ -135,6 +138,14 @@ def build_parser(
     commit.add_argument("item", help="slug or group/slug")
     commit.add_argument("message", help="what changed in the work stream, lower case")
     commit.add_argument("--type", choices=COMMIT_TYPES, default="chore")
+    commit.add_argument(
+        "--set",
+        dest="assignments",
+        action="append",
+        default=[],
+        metavar="key=value",
+        help="also change this frontmatter key, as `set` does; repeatable",
+    )
     sub.add_parser("precommit", help="commit guard for the pre-commit hook")
     sub.add_parser("session-start", help="SessionStart hook (reads hook JSON on stdin)")
     sub.add_parser("stop", help="Stop hook: ledger, auto-attach, else remind once")

@@ -9,11 +9,13 @@ from conftest import ADO_CATALOG, TODAY, item_text, write_item
 
 from worklog.frontmatter import Frontmatter, Owner, Status
 from worklog.items import (
+    FOLDER_FILE_LIMIT,
     BrokenItem,
     Item,
     ItemError,
     blocker_findings,
     broken_warning,
+    close_checklist,
     close_item,
     decision_bullets,
     find_item,
@@ -660,3 +662,15 @@ def test_a_parsed_item_is_immutable_all_the_way_down():
     assert hash(item) == hash(parse_item(render_item(item), PATH))
     with pytest.raises(AttributeError):
         item.front.work = ()  # type: ignore[misc]
+
+
+def test_close_checklist_mentions_the_folder_only_above_the_file_limit():
+    item = parse_item(item_text(), Path("items/gitops/kube.md"))
+    plain = close_checklist(item, 0)
+    assert close_checklist(item, FOLDER_FILE_LIMIT) == plain
+    assert close_checklist(item, FOLDER_FILE_LIMIT + 1) == [
+        *plain,
+        "",
+        "The item folder holds 21 files; all of them stay in git under items/_done.",
+        "Move raw data elsewhere and keep only what a later reader needs.",
+    ]

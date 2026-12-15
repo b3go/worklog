@@ -39,7 +39,8 @@ RULES = (
     "- State changed (PR opened or merged, change applied, blocked)? Rewrite the item's "
     "'State & next steps' as a short snapshot, then "
     '`{cli} commit <group>/<slug> "<what changed>"` (never `git commit -am`).\n'
-    "- Change frontmatter only with `{cli} set <item> key=value`.\n"
+    "- Change frontmatter only with `{cli} set <item> key=value`; together with a "
+    'state change, in its commit: `{cli} commit <item> "..." --set key=value`.\n'
     "- `{cli} oneoff` only for a session that leaves nothing open.\n"
     "- Work finished (PRs merged, work items done): `{cli} close <item>`."
 )

@@ -1662,3 +1662,17 @@ def test_read_text_decodes_utf8(tmp_path):
     path = tmp_path / "a.md"
     path.write_bytes("grüß\n".encode())
     assert read_text(path) == "grüß\n"
+
+
+def test_is_dirty_asks_git_status_for_the_one_path(tmp_path):
+    args = ("status", "--porcelain", "--", "items/a.md")
+    clean = FakeGit.expecting({(tmp_path, args): done()})
+    changed = FakeGit.expecting({(tmp_path, args): done(stdout="?? items/a.md\n")})
+    assert system.is_dirty(clean, tmp_path, "items/a.md") is False
+    assert system.is_dirty(changed, tmp_path, "items/a.md") is True
+
+
+def test_is_dirty_raises_when_git_fails(tmp_path):
+    failing = FakeGit.scripted(done(128, stderr="not a git repository"))
+    with pytest.raises(GitError, match="git status failed"):
+        system.is_dirty(failing, tmp_path, "items/a.md")
