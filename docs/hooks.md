@@ -13,9 +13,8 @@ to wire them, and the session ledger they keep.
   branches drifted (see [Snapshot drift](items.md#snapshot-drift)). In a group
   it lists that group's active and waiting items, marking those waiting on you
   (`[waiting on you]`). At a root outside every group it lists, in this order:
-  "Needs you:" (every `owner: me` waiting item, plus parked items whose
-  `revisit` has come), "Active:", "Due:" (external waits whose check has come),
-  the WIP warning, and a count of the waiting or parked items left out. A
+  "Needs you:" (every `owner: me` waiting item), "Active:", the WIP warning,
+  and a count of the waiting or parked items left out. A
   session started in the folder that holds the first root, or inside a repo, is
   told to `/cd` to its group; a session outside the roots gets nothing. A
   session under a root then gets five lines of rules, because skills load only
@@ -94,12 +93,12 @@ to wire them, and the session ledger they keep.
    commit. Frontmatter keys that change with the state go into the same
    commit: `worklog commit <item> "..." --set status=waiting --set
    waiting_on=... --set next_check=...`. If another process holds
-   `.git/index.lock`, `git add` and `git commit` are retried up to 5 times with a growing pause; any other git
-   failure is reported at once.
+   `.git/index.lock`, `git add` and `git commit` are retried up to 5 times
+   with a growing pause; any other git failure is reported at once.
 
 3. When blocked, `worklog set <item> status=waiting waiting_on=...
    next_check=...` (plus `owner=me` when the next move is yours). When the
-   stream is set aside, `status=parked revisit=...`. When the PR is merged
+   stream is set aside, `status=parked`. When the PR is merged
    and the work item is finished, `worklog close` the item.
 
 ## Wiring the hooks

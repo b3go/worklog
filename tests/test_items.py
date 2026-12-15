@@ -11,6 +11,7 @@ from worklog.frontmatter import Frontmatter, Owner, Status
 from worklog.items import (
     FOLDER_FILE_LIMIT,
     BrokenItem,
+    Flag,
     Item,
     ItemError,
     blocker_findings,
@@ -22,10 +23,10 @@ from worklog.items import (
     flag,
     item_paths,
     load_items,
-    missing_revisit,
     missing_waiting_keys,
     open_blockers,
     parse_item,
+    reminder,
     render_index,
     render_item,
     section,
@@ -466,15 +467,28 @@ def test_owner_decides_whether_a_waiting_item_waits_on_the_user():
     ]
 
 
-def test_only_a_parked_item_without_a_revisit_date_lacks_one():
-    parked = _item(status="parked")
-    dated = _item(status="parked", extra="revisit: 2026-11-25\n")
-    assert [missing_revisit(i) for i in (parked, dated, _item(), _item(status="waiting"))] == [
-        True,
-        False,
-        False,
-        False,
-    ]
+def test_reminder_is_stale_for_a_quiet_active_item_and_due_only_when_the_move_is_the_users():
+    mine = "owner: me\nwaiting_on: decide\nnext_check: 2026-11-24\n"
+    cases = {
+        "stale": _item(updated="2026-11-01"),
+        "mine due": _item(status="waiting", extra=mine),
+        "mine later": _item(status="waiting", extra=mine.replace("11-24", "11-25")),
+        "theirs due": _item(status="waiting", extra="waiting_on: Sam\nnext_check: 2026-11-01\n"),
+        "theirs without a date": _item(status="waiting", extra="waiting_on: Sam\n"),
+        "parked past revisit": _item(status="parked", extra="revisit: 2026-11-01\n"),
+        "parked undated": _item(status="parked"),
+        "fresh": _item(),
+    }
+    assert {name: reminder(item, TODAY) for name, item in cases.items()} == {
+        "stale": Flag.STALE,
+        "mine due": Flag.DUE,
+        "mine later": None,
+        "theirs due": None,
+        "theirs without a date": Flag.DUE,
+        "parked past revisit": None,
+        "parked undated": None,
+        "fresh": None,
+    }
 
 
 def test_wip_items_lists_the_active_items_only_above_the_limit():

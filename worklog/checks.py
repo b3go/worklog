@@ -12,9 +12,8 @@ from .items import (
     WIP_LIMIT,
     Flag,
     Item,
-    flag,
-    missing_revisit,
     missing_waiting_keys,
+    reminder,
     state_lines,
     wip_items,
 )
@@ -25,7 +24,7 @@ from .transcripts import SessionSummary
 
 def _attention(item: Item, today: dt.date) -> str:
     name = item.ref
-    marker = flag(item, today)
+    marker = reminder(item, today)
     if marker is Flag.STALE:
         return (
             f"{name}: active but not updated since {item.updated.isoformat()}; "  # noqa: S608 - prose
@@ -43,13 +42,6 @@ def _attention(item: Item, today: dt.date) -> str:
             f"{front.next_check.isoformat()}; follow up and set a new "
             "next_check, or park or close it"
         )
-    if marker is Flag.REVISIT and front.revisit:
-        return (
-            f"{name}: parked, revisit due {front.revisit.isoformat()}; "
-            "resume it, close it, or set a later revisit"
-        )
-    if missing_revisit(item):
-        return f"{name}: parked without revisit; set when to look again"
     return ""
 
 
@@ -66,8 +58,8 @@ def wip_findings(items: list[Item], limit: int = WIP_LIMIT) -> list[str]:
 
 
 def stale_findings(items: list[Item], today: dt.date) -> list[str]:
-    """Active items nobody touched for a week, waiting items whose check is due,
-    parked items without a revisit date or whose revisit has come."""
+    """Active items nobody touched for a week, and waiting items that lack a
+    key or whose check is due while the next move is the user's."""
     return [line for line in (_attention(i, today) for i in items) if line]
 
 

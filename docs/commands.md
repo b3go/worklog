@@ -18,7 +18,7 @@ An `<item>` is `group/slug`, or just the slug when it is unambiguous.
 | `worklog close <item> [--message "..."] [--no-commit]` | set `done`, move the item to `items/_done/<group>/`, commit; prints the close-out checklist | [Items](items.md#closing-an-item) |
 | `worklog commit <item> "<message>" [--type docs] [--set key=value ...]` | commit one item as `<type>(<group>/<slug>): <message>`; `--set` changes frontmatter keys in the same commit | [Hooks](hooks.md#working-in-a-session) |
 | `worklog precommit` | the commit guard the pre-commit hook runs | [Contributing](../CONTRIBUTING.md#commit-guard) |
-| `worklog check [--no-trackers] [--days N] [--fix]` | findings across items, sessions and trackers; `--fix` drops merged PRs from `prs:` | [check](#check) |
+| `worklog check [--no-trackers] [--days N] [--fix]` | findings across items, sessions and trackers; `--fix` parks quiet active items and drops merged PRs from `prs:` | [check](#check) |
 | `worklog digest [--fix]` | run the full check, write the untracked `.state/digest.md` and the dashboard; `--fix` as for `check` | [Digest](digest-and-backup.md#daily-digest) |
 | `worklog dashboard` | write the open items as the untracked `.state/dashboard.html` | [Dashboard](digest-and-backup.md#dashboard) |
 | `worklog backup [--dest DIR] [--keep N]` | write a tar.gz of the repo bundle and `.state/` into `DIR` (default `$WORKLOG_BACKUP_DIR`), keep the newest `N` (default 7) | [Backup](digest-and-backup.md#backup) |
@@ -71,18 +71,25 @@ GitHub `/user`).
 ## check
 
 `worklog check` reports: broken item files, done items not yet closed, stale
-and due items, parked items without or past `revisit`, work in progress above
+items, waits that are due and yours or lack a key, work in progress above
 the limit, long state sections, snapshots behind their branches (`drift`),
 `blocked_by` refs to no item, bad lines or unknown items in `sessions.tsv`,
 references no tracker resolves, unattached sessions (see [Session
 ledger](hooks.md#session-ledger)), finished work items, merged or abandoned
 PRs. `--no-trackers` skips the tracker lookups.
 
-`--fix` repairs the one finding that needs no judgement: a merged PR still
-listed in an item's `prs:`. It removes the PR, sets `updated` and commits
-the item as `chore(<group>/<slug>): drop merged PRs <ids>`, one commit per
-item, and leaves the finding out of the report. An item file with
-uncommitted changes is left alone (a session is rewriting it), and a failed
-write or commit is one line; the finding stays in both cases. Abandoned and
-unknown PRs, finished work items and everything else stay findings: they
-need a look at the item. The item's `State & next steps` is not touched.
+`--fix` repairs what needs no judgement, one commit per item:
+
+- an active item not updated for more than 7 days with no PR in `prs:` is
+  parked, as `chore(<group>/<slug>): park, quiet since <date>`: it was set
+  aside without saying so. One with an open PR is still in flight and stays
+  a stale finding;
+- a merged PR still listed in an item's `prs:` is removed, as
+  `chore(<group>/<slug>): drop merged PRs <ids>`.
+
+Both set `updated`, and the finding is left out of the report. An item file
+with uncommitted changes is left alone (a session is rewriting it), and a
+failed write or commit is one line; the finding stays in both cases.
+Abandoned and unknown PRs, finished work items and everything else stay
+findings: they need a look at the item. The item's `State & next steps` is
+not touched.

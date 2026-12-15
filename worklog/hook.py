@@ -14,8 +14,8 @@ from .items import (
     WIP_LIMIT,
     Flag,
     Item,
-    flag,
     item_paths,
+    reminder,
     waiting_text,
     waits_on_me,
     wip_items,
@@ -70,19 +70,12 @@ def _item_line(item: Item, today: dt.date, catalog: Catalog) -> str:
     if item.status is Status.WAITING:
         parts.append(waiting_text(item) if mine else f"waiting on {waiting_text(item)}")
     parts.append(f"updated {item.updated.isoformat()}")
-    marker = flag(item, today)
+    marker = reminder(item, today)
     if marker is Flag.STALE:
         parts.append("STALE: update it, or set it waiting, parked or done")
     elif marker is Flag.DUE:
         parts.append("DUE: follow up")
-    elif marker is Flag.REVISIT:
-        revisit = item.front.revisit
-        parts.append(f"REVISIT since {revisit}: resume, close or defer")
     return " — ".join(parts)
-
-
-def _needs_me(item: Item, today: dt.date) -> bool:
-    return waits_on_me(item) or flag(item, today) is Flag.REVISIT
 
 
 def _listed(item: Item, group: str) -> bool:
@@ -90,19 +83,13 @@ def _listed(item: Item, group: str) -> bool:
     return item.status in OPEN_STATUSES and item.group_dir == group
 
 
-def _root_sections(items: list[Item], today: dt.date) -> list[tuple[str, list[Item]]]:
-    """Needs you, Active, Due: the non-empty sections a root session shows."""
+def _root_sections(items: list[Item]) -> list[tuple[str, list[Item]]]:
+    """Needs you, Active: the non-empty sections a root session shows."""
     sections = [
-        ("Needs you:", [i for i in items if _needs_me(i, today)]),
+        ("Needs you:", [i for i in items if waits_on_me(i)]),
         ("Active:", [i for i in items if i.status is Status.ACTIVE]),
-        ("Due:", [i for i in items if _due_elsewhere(i, today)]),
     ]
     return [(title, members) for title, members in sections if members]
-
-
-def _due_elsewhere(item: Item, today: dt.date) -> bool:
-    """A due wait on someone else."""
-    return not waits_on_me(item) and flag(item, today) is Flag.DUE
 
 
 def _wip_lines(items: list[Item], limit: int) -> list[str]:
@@ -134,7 +121,7 @@ def _root_lines(
 
     ``items`` is every item (the WIP count includes the attached ones), ``rest``
     those not already listed as attached."""
-    sections = _root_sections(rest, today)
+    sections = _root_sections(rest)
     lines = []
     for title, members in sections:
         lines.append(title)

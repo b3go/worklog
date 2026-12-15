@@ -354,9 +354,9 @@ def test_refreshed_digest_drops_a_flag_finding_once_the_marker_is_gone_or_anothe
     ]
     assert _refreshed(findings, items) == Digest(
         NOW,
-        2,
-        ["1 stale", "1 no revisit"],
-        {"gitops/late": ["stale"], "gitops/park": ["no revisit"]},
+        1,
+        ["1 stale"],
+        {"gitops/late": ["stale"]},
     )
 
 

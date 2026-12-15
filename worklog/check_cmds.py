@@ -33,15 +33,15 @@ from .drift import finding_text, layout_drift
 from .edits import parse_assignment
 from .env import Env, read_state
 from .errors import GitError, WorklogError
-from .fixes import drop_message, merged_pr_drops, without_fixed
+from .fixes import drop_message, merged_pr_drops, park_message, to_park, without_fixed
 from .frontmatter import OPEN_STATUSES
 from .item_cmds import commit_item, known_refs, write_assignments
 from .items import (
     BrokenItem,
     Item,
     blocker_findings,
-    flag,
     item_paths,
+    reminder,
     unclosed_done_findings,
 )
 from .ledger import attached_ids, effective_oneoffs
@@ -52,6 +52,7 @@ from .system import DriftProbe, build_backup_archive, file_names, is_dirty, remo
 from .trackers import client
 
 CHECK_DAYS = 14
+Loaded = tuple[list[Item], list[BrokenItem]]
 # What a tracker lookup or login raises when it fails.
 TRACKER_ERRORS = (WorklogError, OSError)
 
@@ -64,9 +65,9 @@ def _local_findings(
     findings = [Finding("broken", f"broken item: {b.message}") for b in broken]
     findings += labelled("done not closed", unclosed_done_findings(items))
     for item in items:
-        findings += labelled(
-            flag(item, env.today) or "no revisit", stale_findings([item], env.today)
-        )
+        marker = reminder(item, env.today)
+        if marker:
+            findings += labelled(marker, stale_findings([item], env.today))
     findings += labelled("WIP", wip_findings(items, env.config.wip_limit))
     findings += labelled("long state", long_state_findings(items))
     known = known_refs(items, broken)
@@ -114,48 +115,63 @@ def _tracker_findings(env: Env, items: list[Item], tolerant: bool) -> list[Findi
     return lookup_findings(items, lookup, catalog) + failures
 
 
-def _drop_merged(
-    env: Env, item: Item, items: list[Item], broken: list[BrokenItem], prs: list[str], out: TextIO
+def _fix_item(
+    env: Env, loaded: Loaded, item: Item, assignment: str, message: str, out: TextIO
 ) -> bool:
-    """Drop the merged ``prs`` from the item's ``prs:`` and commit that.
+    """Apply ``assignment`` to ``item`` and commit it as ``message``.
 
     An item file with uncommitted changes is left alone: a session is
     rewriting it, and the commit would take its half-written state along.
-    Whatever fails is one line, and the findings stay."""
+    Whatever fails is one line, and the item stays as it is."""
     try:
         if is_dirty(env.git(), env.worklog_dir, item_paths(item)[0]):
-            print(f"{item.ref}: uncommitted changes; merged PRs stay in prs:", file=out)
+            print(f"{item.ref}: uncommitted changes; left as it is", file=out)
             return False
-        default = env.config.catalog().default
-        names = [str(normalize(pr, default)) for pr in prs]
-        write_assignments(env, item, items, broken, [parse_assignment(f"prs-={','.join(names)}")])
-        return commit_item(env, item, drop_message(names), "chore", out) == 0
+        write_assignments(env, item, *loaded, [parse_assignment(assignment)])
+        return commit_item(env, item, message, "chore", out) == 0
     except (WorklogError, OSError) as exc:
-        print(f"{item.ref}: merged PRs not dropped: {exc}", file=out)
+        print(f"{item.ref}: not fixed: {exc}", file=out)
         return False
 
 
-def _fixed(
-    env: Env, items: list[Item], broken: list[BrokenItem], findings: list[Finding], out: TextIO
-) -> list[Finding]:
+def _drop_merged(env: Env, loaded: Loaded, item: Item, prs: list[str], out: TextIO) -> bool:
+    """Drop the merged ``prs`` from the item's ``prs:`` and commit that."""
+    default = env.config.catalog().default
+    names = [str(normalize(pr, default)) for pr in prs]
+    return _fix_item(env, loaded, item, f"prs-={','.join(names)}", drop_message(names), out)
+
+
+def _parked(env: Env, loaded: Loaded, out: TextIO) -> Loaded:
+    """Park the active items that went quiet with no PR open, one commit
+    each; the items as they are afterwards."""
+    for item in to_park(loaded[0], env.today):
+        _fix_item(env, loaded, item, "status=parked", park_message(item), out)
+    return env.load()
+
+
+def _fixed(env: Env, loaded: Loaded, findings: list[Finding], out: TextIO) -> list[Finding]:
     """``findings`` without the merged PRs that ``--fix`` dropped from their items."""
+    items = loaded[0]
     structured = structure_findings(findings, items)
     by_ref = {i.ref: i for i in items}
     fixed = {
         ref
         for ref, prs in merged_pr_drops(structured).items()
-        if _drop_merged(env, by_ref[ref], items, broken, prs, out)
+        if _drop_merged(env, loaded, by_ref[ref], prs, out)
     }
     return without_fixed(structured, fixed)
 
 
 def cmd_check(env: Env, args: argparse.Namespace, out: TextIO) -> int:
-    items, broken = env.load()
+    loaded = env.load()
+    if args.fix:
+        loaded = _parked(env, loaded, out)
+    items, broken = loaded
     findings = _local_findings(env, items, broken, args.days)
     if not args.no_trackers:
         findings += _tracker_findings(env, items, tolerant=False)
     if args.fix:
-        findings = _fixed(env, items, broken, findings, out)
+        findings = _fixed(env, loaded, findings, out)
     for finding in findings:
         print(finding.text, file=out)
     print(f"{len(findings)} findings", file=out)
@@ -164,14 +180,17 @@ def cmd_check(env: Env, args: argparse.Namespace, out: TextIO) -> int:
 
 def cmd_digest(env: Env, args: argparse.Namespace, out: TextIO) -> int:
     """The full check, written to ``.state/digest.md``; only a failed write fails it."""
-    items, broken = env.load()
+    loaded = env.load()
+    if args.fix:
+        loaded = _parked(env, loaded, out)
+    items, broken = loaded
     try:
         findings = _local_findings(env, items, broken, CHECK_DAYS)
     except (OSError, WorklogError) as exc:
         findings = [Finding("check failed", f"local check failed: {exc}")]
     findings += _tracker_findings(env, items, tolerant=True)
     if args.fix:
-        findings = _fixed(env, items, broken, findings, out)
+        findings = _fixed(env, loaded, findings, out)
     names = [i.ref for i in items]
     env.digest_file.parent.mkdir(exist_ok=True)
     now = env.now()

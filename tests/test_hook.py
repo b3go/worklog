@@ -105,7 +105,7 @@ def test_context_outside_any_group_lists_open_items_of_all_groups():
     )
 
 
-def test_context_at_the_root_shows_needs_you_then_active_then_due_and_counts_the_hidden():
+def test_context_at_the_root_shows_needs_you_then_active_and_counts_the_hidden():
     due = "waiting_on: Spencer\nnext_check: 2026-11-24\n"
     mine = "owner: me\nwaiting_on: run finish\nnext_check: 2026-12-20\n"
     items = [
@@ -139,14 +139,9 @@ def test_context_at_the_root_shows_needs_you_then_active_then_due_and_counts_the
         "Needs you:\n"
         "- tooling/mine [waiting on you] Mine — run finish (check 2026-12-20) "
         "— updated 2026-11-24\n"
-        "- gitops/back [parked] Back — updated 2026-11-24 — "
-        "REVISIT since 2026-11-24: resume, close or defer\n"
         "Active:\n"
         "- gitops/act [active] Act — updated 2026-11-24\n"
-        "Due:\n"
-        "- gitops/due [waiting] Due — waiting on Spencer (check 2026-11-24) — "
-        "updated 2026-11-24 — DUE: follow up\n"
-        f"4 waiting or parked items not shown; `worklog index` writes {WORKLOG}/INDEX.md.\n" + RULES
+        f"6 waiting or parked items not shown; `worklog index` writes {WORKLOG}/INDEX.md.\n" + RULES
     )
 
 
@@ -522,3 +517,22 @@ def test_drift_candidates_cover_a_session_under_any_configured_root():
         drift_candidates(event, ROOTED, [attached], lambda ref: False),
         drift_candidates(event, LAYOUT, [attached], lambda ref: False),
     ] == [[attached], []]
+
+
+def test_context_marks_a_stale_item_and_a_due_wait_only_when_the_move_is_the_users():
+    mine = "owner: me\nwaiting_on: decide\nnext_check: 2026-11-24\n"
+    theirs = "waiting_on: Sam\nnext_check: 2026-11-01\n"
+    items = [
+        item("quiet", title="Quiet", updated="2026-11-01"),
+        item("mine", status="waiting", title="Mine", extra=mine),
+        item("theirs", status="waiting", title="Theirs", extra=theirs),
+    ]
+    lines = context({"cwd": str(native("/src/gitops")), "session_id": "s1"}, items).splitlines()
+    assert lines[2:6] == [
+        "Open items in gitops:",
+        "- gitops/quiet [active] Quiet — updated 2026-11-01 — "
+        "STALE: update it, or set it waiting, parked or done",
+        "- gitops/mine [waiting on you] Mine — decide (check 2026-11-24) — "
+        "updated 2026-11-24 — DUE: follow up",
+        "- gitops/theirs [waiting] Theirs — waiting on Sam (check 2026-11-01) — updated 2026-11-24",
+    ]

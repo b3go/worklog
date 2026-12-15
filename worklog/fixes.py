@@ -1,10 +1,14 @@
 """What ``check --fix`` and ``digest --fix`` repair on their own: a merged PR
-still listed in an item's ``prs:``. Nothing else is safe to change without
-reading the item."""
+still listed in an item's ``prs:``, and an active item that went quiet with
+no PR open, which is parked. Nothing else is safe to change without reading
+the item."""
 
 from __future__ import annotations
 
+import datetime as dt
+
 from .digest import Finding
+from .items import Flag, Item, flag
 from .lookups import PR_KINDS
 from .trackers.base import PrState
 
@@ -36,3 +40,14 @@ def drop_message(prs: list[str]) -> str:
     if len(names) > NAMES_LIMIT:
         return f"drop {len(prs)} merged PRs"
     return f"drop merged PRs {names}"
+
+
+def to_park(items: list[Item], today: dt.date) -> list[Item]:
+    """The stale active items with no open PR: work that was set aside
+    without saying so. One with a PR is still in flight and stays active."""
+    return [i for i in items if flag(i, today) is Flag.STALE and not i.front.prs]
+
+
+def park_message(item: Item) -> str:
+    """The commit message for parking ``item``."""
+    return f"park, quiet since {item.updated.isoformat()}"

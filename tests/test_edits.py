@@ -196,10 +196,9 @@ def test_finish_sets_updated_orders_keys_and_validates():
     [
         ({"status": "waiting"}, "w: a waiting item needs waiting_on, next_check"),
         ({"status": "waiting", "waiting_on": "A"}, "w: a waiting item needs next_check$"),
-        ({"status": "parked"}, "w: a parked item needs revisit"),
     ],
 )
-def test_finish_refuses_a_waiting_or_parked_item_without_its_keys(extra, message):
+def test_finish_refuses_a_waiting_item_without_its_keys(extra, message):
     with pytest.raises(ItemError, match=message):
         finish({**BASE, **extra}, TODAY, "w")
 
@@ -217,6 +216,8 @@ def test_finish_accepts_a_complete_waiting_and_parked_item():
     )
     parked = finish({**BASE, "status": "parked", "revisit": TODAY}, TODAY, "w")
     assert (parked.status, parked.revisit) == (Status.PARKED, TODAY)
+    undated = finish({**BASE, "status": "parked"}, TODAY, "w")
+    assert (undated.status, undated.revisit) == (Status.PARKED, None)
 
 
 def test_finish_keeps_an_unknown_key_so_the_schema_rejects_it():
@@ -225,8 +226,8 @@ def test_finish_keeps_an_unknown_key_so_the_schema_rejects_it():
 
 
 def test_new_item_names_the_file_in_its_errors():
-    with pytest.raises(ItemError, match=r"^items/x\.md: a parked item needs revisit$"):
-        new_item("gitops/kube", "T", [Assignment("status", "=", "parked")], TODAY, "items/x.md")
+    with pytest.raises(ItemError, match=r"^items/x\.md: a waiting item needs waiting_on"):
+        new_item("gitops/kube", "T", [Assignment("status", "=", "waiting")], TODAY, "items/x.md")
 
 
 def test_finish_runs_the_item_schema():
