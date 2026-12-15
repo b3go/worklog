@@ -188,7 +188,7 @@ root, and three more commands appear:
 
 | Command | Does |
 |---|---|
-| `worklog inventory` | write `inventory/sessions.md` and `inventory/repos.md` in the data dir |
+| `worklog inventory` | write the untracked `inventory/sessions.md` and `inventory/repos.md` in the data dir |
 | `worklog relocate --group <g> [--archive] [--apply]` | move repos, worktrees, transcripts and memory to where the layout file puts them; dry run without `--apply` |
 | `worklog rewrite-paths [--apply]` | update moved paths under the root in memory files and items |
 

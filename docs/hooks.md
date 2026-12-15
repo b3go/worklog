@@ -91,8 +91,10 @@ to wire them, and the session ledger they keep.
    `chore(<group>/<slug>): <message>`, leaving anything other sessions have
    staged untouched. Never `git commit -am` in the data repo: several
    sessions share it. Intermediate steps (rebased, push pending) need no
-   commit. If another process holds `.git/index.lock`, `git add` and `git
-   commit` are retried up to 5 times with a growing pause; any other git
+   commit. Frontmatter keys that change with the state go into the same
+   commit: `worklog commit <item> "..." --set status=waiting --set
+   waiting_on=... --set next_check=...`. If another process holds
+   `.git/index.lock`, `git add` and `git commit` are retried up to 5 times with a growing pause; any other git
    failure is reported at once.
 
 3. When blocked, `worklog set <item> status=waiting waiting_on=...
