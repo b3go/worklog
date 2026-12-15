@@ -67,7 +67,7 @@ COMMANDS: dict[str, Command] = {
 HOOKS: dict[str, HookCommand] = {"session-start": cmd_session_start, "stop": cmd_stop}
 # Options that print and exit before any command needs the data directory.
 NO_DATA_OPTIONS = ("-h", "--help", "--version")
-FIX_HELP = "drop merged PRs from prs:, one commit per item"
+FIX_HELP = "park quiet active items, drop merged PRs from prs:"
 
 
 def _add_item_commands(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:

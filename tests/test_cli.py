@@ -1036,7 +1036,7 @@ def test_check_reports_stale_unlinked_and_finished_items(env):
     assert session.calls == ["7"]
 
 
-def test_check_reports_work_in_progress_above_the_limit_and_parked_without_revisit(env):
+def test_check_reports_work_in_progress_above_the_limit_and_nothing_for_a_parked_item(env):
     write_layout(env)
     for slug in ("a", "b", "c", "d"):
         write_item(env.items_dir, slug)
@@ -1044,10 +1044,9 @@ def test_check_reports_work_in_progress_above_the_limit_and_parked_without_revis
     code, output = run(env, "check", "--no-trackers")
     assert (code, output) == (
         0,
-        "gitops/shelf: parked without revisit; set when to look again\n"
         "4 active items (limit 3): gitops/a, gitops/b, gitops/c, gitops/d; "
         "finish, park or set some waiting before starting more\n"
-        "2 findings\n",
+        "1 findings\n",
     )
 
 
@@ -1193,7 +1192,7 @@ def test_check_with_fix_leaves_an_item_with_uncommitted_changes_alone(env):
     fixing, git = _fix_env(env, done(stdout=" M items/gitops/rollout.md\n"), p11="completed")
     assert run(fixing, "check", "--fix") == (
         0,
-        "gitops/rollout: uncommitted changes; merged PRs stay in prs:\n"
+        "gitops/rollout: uncommitted changes; left as it is\n"
         "gitops/rollout: PR !11 merged; update the item and drop it from prs:\n"
         "1 findings\n",
     )
@@ -1222,7 +1221,7 @@ def test_check_with_fix_keeps_the_finding_when_git_cannot_run(env):
     fixing.git = no_git
     assert run(fixing, "check", "--fix") == (
         0,
-        "gitops/rollout: merged PRs not dropped: git not found on PATH\n"
+        "gitops/rollout: not fixed: git not found on PATH\n"
         "gitops/rollout: PR !11 merged; update the item and drop it from prs:\n"
         "1 findings\n",
     )
@@ -1239,7 +1238,7 @@ def test_check_with_fix_keeps_the_finding_when_the_item_cannot_be_written(env):
     fixing.write_file = full_disk
     assert run(fixing, "check", "--fix") == (
         0,
-        "gitops/rollout: merged PRs not dropped: disk full\n"
+        "gitops/rollout: not fixed: disk full\n"
         "gitops/rollout: PR !11 merged; update the item and drop it from prs:\n"
         "1 findings\n",
     )
@@ -1345,7 +1344,7 @@ def test_digest_counts_every_kind_of_local_finding(env):
     code, out = run(_ado_env(env, lambda name: session), "digest")
     assert (code, out.split("; findings: ")[1]) == (
         0,
-        "8 (1 broken, 1 done not closed, 1 stale, 1 no revisit, 1 WIP, 1 long state, "
+        "7 (1 broken, 1 done not closed, 1 stale, 1 WIP, 1 long state, "
         "1 unlinked sessions, 1 forgotten sessions)\n",
     )
 
@@ -1973,14 +1972,14 @@ options:
   -h, --help     show this help message and exit
   --no-trackers  skip the work item and PR lookups
   --days DAYS    session look-back window
-  --fix          drop merged PRs from prs:, one commit per item
+  --fix          park quiet active items, drop merged PRs from prs:
 """,
     "digest": """\
 usage: worklog digest [-h] [--fix]
 
 options:
   -h, --help  show this help message and exit
-  --fix       drop merged PRs from prs:, one commit per item
+  --fix       park quiet active items, drop merged PRs from prs:
 """,
     "dashboard": """\
 usage: worklog dashboard [-h]
@@ -3487,3 +3486,60 @@ def test_digest_with_fix_writes_the_dashboard_from_the_items_as_fixed(env):
     page = (env.worklog_dir / ".state" / "dashboard.html").read_text(encoding="utf-8")
     assert '<p class="refs">PRs !13</p>' in page
     assert "<ul><li>PR !13 abandoned; update the item and drop it from prs:</li></ul>" in page
+
+
+def test_check_with_fix_parks_a_quiet_active_item_and_reports_it_no_longer(env):
+    write_layout(env)
+    path = write_item(env.items_dir, "quiet", updated="2026-11-01")
+    write_item(env.items_dir, "fresh")
+    git = fake_git(env, done(), done(), done())
+    header = "chore(gitops/quiet): park, quiet since 2026-11-01"
+    assert run(env, "check", "--no-trackers", "--fix") == (0, f"{header}\n0 findings\n")
+    file = "items/gitops/quiet.md"
+    assert git.calls == [
+        (env.worklog_dir, ["status", "--porcelain", "--", file]),
+        (env.worklog_dir, ["add", "--", file]),
+        (env.worklog_dir, ["commit", "-m", header, "--", file]),
+    ]
+    assert "status: parked\ngroup: gitops\nupdated: 2026-11-24\n" in path.read_text()
+
+
+def test_check_with_fix_keeps_a_quiet_item_stale_when_it_has_a_pr_or_cannot_be_parked(env):
+    write_layout(env)
+    write_item(env.items_dir, "in-review", updated="2026-11-01", extra="prs: [5]\n")
+    write_item(env.items_dir, "edited", updated="2026-11-01")
+    git = fake_git(env, done(stdout=" M items/gitops/edited.md\n"))
+    out = run(env, "check", "--no-trackers", "--fix")[1].splitlines()
+    assert (out[0], [line.split(":")[0] for line in out[1:3]], out[-1], len(git.calls)) == (
+        "gitops/edited: uncommitted changes; left as it is",
+        ["gitops/edited", "gitops/in-review"],
+        "2 findings",
+        1,
+    )
+
+
+def test_check_without_fix_parks_nothing(env):
+    write_layout(env)
+    path = write_item(env.items_dir, "quiet", updated="2026-11-01")
+    forbid_git(env)
+    assert run(env, "check", "--no-trackers")[1].endswith("1 findings\n")
+    assert "status: active\n" in path.read_text()
+
+
+def test_digest_with_fix_parks_a_quiet_item_and_shows_it_parked_on_the_dashboard(env):
+    write_item(env.items_dir, "quiet", updated="2026-11-01")
+    fixing, _ = _fix_env(env, done(), done(), done())
+    target = env.worklog_dir / ".state" / "digest.md"
+    assert run(fixing, "digest", "--fix") == (
+        0,
+        f"chore(gitops/quiet): park, quiet since 2026-11-01\nwrote {target}; findings: 0\n",
+    )
+    page = (env.worklog_dir / ".state" / "dashboard.html").read_text(encoding="utf-8")
+    assert "<summary>Parked (1)</summary>" in page
+
+
+def test_digest_without_fix_parks_nothing(env):
+    path = write_item(env.items_dir, "quiet", updated="2026-11-01")
+    fixing, git = _fix_env(env)
+    assert run(fixing, "digest")[1].endswith("findings: 1 (1 stale)\n")
+    assert ("status: active\n" in path.read_text(), git.calls) == (True, [])

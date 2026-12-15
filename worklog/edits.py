@@ -35,7 +35,7 @@ REF_KINDS = {WORK_KEY: WORK, "prs": PR}
 LIST_KEYS = (WORK_KEY, "prs", "repos", "blocked_by")
 SETTABLE = ("title", "status", "waiting_on", "next_check", "owner", "revisit", *LIST_KEYS)
 SETTABLE_STATUSES = (Status.ACTIVE, Status.WAITING, Status.PARKED)
-REQUIRED_FOR_STATUS = {Status.WAITING: WAITING_KEYS, Status.PARKED: ("revisit",)}
+REQUIRED_FOR_STATUS = {Status.WAITING: WAITING_KEYS}
 SLUG = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 TEMPLATE = "## Goal\n\n## State & next steps\n\n## Decisions & gotchas\n"
 _ASSIGNMENT = re.compile(r"([a-z_]+)(\+=|-=|=)(.*)", re.DOTALL)
@@ -183,7 +183,7 @@ def check_blockers(front: Frontmatter, ref: str, known: set[str]) -> None:
 
 def finish(meta: dict[str, Any], today: dt.date, where: str) -> Frontmatter:
     """``meta`` updated today, in the usual key order, validated: a waiting
-    item needs ``waiting_on`` and ``next_check``, a parked one ``revisit``."""
+    item needs ``waiting_on`` and ``next_check``."""
     front = parse_frontmatter(_ordered({**meta, "updated": today}), where)
     _require_status_keys(front, where)
     return front

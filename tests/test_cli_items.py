@@ -87,7 +87,6 @@ def test_new_with_no_commit_writes_and_links_without_git(env):
         (["nope/kube", "--title", "K"], "no group 'nope' in the layout file"),
         (["gitops/Kube", "--title", "K"], "not group/slug with a lower-case, dash-separated slug"),
         (["gitops/kube", "--title", "K", "--status", "waiting"], "needs waiting_on, next_check"),
-        (["gitops/kube", "--title", "K", "--status", "parked"], "a parked item needs revisit"),
         (["gitops/kube", "--title", "K", "--next-check", "soon"], "next_check must be a date"),
         (["gitops/kube", "--title", "K", "--blocked-by", "gitops/x"], "no item named 'gitops/x'"),
         (["gitops/kube", "--title", "K", "--blocked-by", "gitops/kube"], "blocked by itself"),
@@ -124,15 +123,10 @@ def test_new_refuses_an_item_that_exists_open_closed_or_as_a_folder(env, existin
 def test_new_and_set_name_the_item_file_in_a_validation_error(env):
     write_layout(env)
     path = env.items_dir / "gitops" / "kube.md"
-    assert run(env, "new", "gitops/kube", "--title", "K", "--status", "parked") == (
-        2,
-        f"error: {path}: a parked item needs revisit\n",
-    )
+    message = f"error: {path}: a waiting item needs waiting_on, next_check\n"
+    assert run(env, "new", "gitops/kube", "--title", "K", "--status", "waiting") == (2, message)
     write_item(env.items_dir, "kube")
-    assert run(env, "set", "kube", "status=parked") == (
-        2,
-        f"error: {path}: a parked item needs revisit\n",
-    )
+    assert run(env, "set", "kube", "status=waiting") == (2, message)
 
 
 def test_set_and_show_warn_about_other_broken_items(env):
@@ -472,9 +466,9 @@ def test_commit_with_a_set_that_cannot_apply_writes_and_commits_nothing(env):
     path = write_item(env.items_dir, "kube")
     forbid_git(env)
     before = path.read_text()
-    assert run(env, "commit", "kube", "parked", "--set", "status=parked") == (
+    assert run(env, "commit", "kube", "waits", "--set", "status=waiting") == (
         2,
-        f"error: {path}: a parked item needs revisit\n",
+        f"error: {path}: a waiting item needs waiting_on, next_check\n",
     )
     assert run(env, "commit", "kube", "x", "--set", "nope=1")[0] == 2
     assert path.read_text() == before
@@ -504,3 +498,11 @@ def test_commit_without_set_does_not_rewrite_the_item(env):
 def test_commit_without_set_has_an_empty_list_of_assignments():
     args = build_parser()[0].parse_args(["commit", "kube", "state rewritten"])
     assert args.assignments == []
+
+
+def test_set_parks_an_item_without_a_revisit_date(env):
+    write_layout(env)
+    path = write_item(env.items_dir, "kube")
+    assert run(env, "set", "kube", "status=parked", "--no-commit")[0] == 0
+    assert "status: parked\n" in path.read_text()
+    assert "revisit" not in path.read_text()

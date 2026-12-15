@@ -97,11 +97,6 @@ def waits_on_me(item: Item) -> bool:
     return item.status is Status.WAITING and item.front.owner is Owner.ME
 
 
-def missing_revisit(item: Item) -> bool:
-    """A parked item that names no date to look at it again."""
-    return item.status is Status.PARKED and item.front.revisit is None
-
-
 def parse_item(text: str, path: Path) -> Item:
     """Parse an item file; ``path`` is ``.../items/<group>/<slug>.md`` or
     ``.../items/_done/<group>/<slug>.md`` (a closed item)."""
@@ -136,6 +131,16 @@ def flag(item: Item, today: dt.date) -> Flag | None:
     if front.status is Status.PARKED and revisit and revisit <= today:
         return Flag.REVISIT
     return None
+
+
+def reminder(item: Item, today: dt.date) -> Flag | None:
+    """The marker worth a reminder: ``stale``, and ``due`` when the next move
+    is the user's or the wait lacks a key. A wait on someone else and a parked
+    item never remind; the dashboard and the index still mark them."""
+    marker = flag(item, today)
+    if marker is Flag.DUE and (waits_on_me(item) or missing_waiting_keys(item)):
+        return marker
+    return marker if marker is Flag.STALE else None
 
 
 def wip_items(items: list[Item], limit: int = WIP_LIMIT) -> list[Item]:

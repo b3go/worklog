@@ -35,7 +35,7 @@ def _session(sid, last="2026-11-23T10:00:00Z", wis=(), prs=(), title="T"):
     )
 
 
-def test_stale_findings_list_week_old_active_items_and_due_waits_only():
+def test_stale_findings_list_week_old_active_items_and_the_users_due_waits_only():
     items = [
         _item("fresh", updated="2026-11-17"),
         _item("old", updated="2026-11-16"),
@@ -44,8 +44,9 @@ def test_stale_findings_list_week_old_active_items_and_due_waits_only():
             "due",
             status="waiting",
             updated="2026-11-20",
-            extra="waiting_on: Spencer's review\nnext_check: 2026-11-24\n",
+            extra="owner: me\nwaiting_on: Spencer's review\nnext_check: 2026-11-24\n",
         ),
+        _item("theirs", status="waiting", extra="waiting_on: Sam\nnext_check: 2026-11-01\n"),
         _item("bare", status="waiting", extra="waiting_on: Sam\n"),
         parse_item(
             item_text(status="waiting").replace(WAITING, ""), Path("/w/items/gitops/none.md")
@@ -63,8 +64,6 @@ def test_stale_findings_list_week_old_active_items_and_due_waits_only():
         "gitops/bare: waiting without next_check; set whom it waits on and when to check",
         "gitops/none: waiting without waiting_on, next_check; set whom it waits on and when "
         "to check",
-        "gitops/shelf: parked without revisit; set when to look again",
-        "gitops/back: parked, revisit due 2026-11-24; resume it, close it, or set a later revisit",
     ]
 
 

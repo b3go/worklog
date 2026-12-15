@@ -12,7 +12,7 @@ from dataclasses import asdict, dataclass
 from typing import Any
 
 from .defaults import CLI, NO_TRACKER
-from .items import Item, flag, waits_on_me
+from .items import Item, reminder, waits_on_me
 from .refs import parse_value
 
 GENERAL = "General"
@@ -222,7 +222,7 @@ def still_applies(
 ) -> bool:
     """False once the finding is moot: its session got attached or declared a
     one-off (``gone``), its item was closed, left the status it was found in,
-    no longer has the marker (stale, due, revisit) or no longer lists the PR
+    no longer has the reminder (stale, due) or no longer lists the PR
     (a bare number is in the ``default`` tracker)."""
     if finding.session in gone:
         return False
@@ -231,7 +231,7 @@ def still_applies(
     item = items.get(finding.item)
     if item is None or item.status != finding.status:
         return False
-    if finding.kind in FLAG_KINDS and (flag(item, today) or "no revisit") != finding.kind:
+    if finding.kind in FLAG_KINDS and reminder(item, today) != finding.kind:
         return False
     if not finding.pr:
         return True

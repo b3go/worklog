@@ -17,7 +17,7 @@ group: shop              # must match the folder
 waiting_on: Sam's prod sign-off    # waiting items only
 next_check: 2026-11-27             # waiting items only
 owner: external          # waiting items: me | external (default external)
-revisit: 2026-12-15      # parked items: when to look at it again
+revisit: 2026-12-15      # parked items, optional: when to look again
 work: [117532, 117533]   # work item refs (see References)
 repos: [api@feat/search]
 prs: [19063]             # open PR refs only; merged ones drop off
@@ -47,12 +47,18 @@ status is not `done`. A ref that names no item blocks nothing and is a
 `INDEX.md` adds `blocked by <ref>` to the "Waiting on" cell of a blocked
 open item.
 
-| Status | Means | Flagged when |
+| Status | Means | Reminds when |
 |---|---|---|
 | `active` | someone works on it now | **stale**: `updated` older than 7 days |
-| `waiting` | blocked on a person, PR or date | **due**: `next_check` reached, or `waiting_on`/`next_check` missing |
-| `parked` | deliberately not pursued for now | **revisit**: `revisit` date reached; `check` also reports a missing `revisit` |
+| `waiting` | blocked on a person, PR or date | **due**: `next_check` reached and the move is yours (`owner: me`), or `waiting_on`/`next_check` missing |
+| `parked` | deliberately not pursued for now | never |
 | `done` | PR merged, work items finished; file it with `worklog close` | still in `items/<group>/` |
+
+Reminders are for what needs you. A wait on someone else whose check date
+has passed and a parked item, with or without a `revisit` date, produce no
+finding and no SessionStart line; the dashboard and `INDEX.md` still mark a
+passed date, and the item waits there with its resume point until you pick
+it up.
 
 `owner` says whose move a waiting item is. `owner: me` marks work waiting on
 you ("run finish, then confirm"); anything else, or no `owner`, is an
@@ -64,8 +70,8 @@ ignored.
 
 At most `wip_limit` items (default 3) should be `active` at once. `check`
 reports one finding listing them when there are more, and the SessionStart
-hook at a root adds a one-line warning. Park an item (with `revisit`) or set
-it waiting to get under the limit.
+hook at a root adds a one-line warning. Park an item or set it waiting to
+get under the limit.
 
 `State & next steps` is a snapshot of where the work stands now, rewritten
 each time, not appended to: what is merged or applied, what is open, what
@@ -181,8 +187,8 @@ links the session, and the item (with `sessions.tsv`) is committed as
   [References](#references)), `repos` `repo` or `repo@branch`, `blocked_by`
   `group/slug`.
 - `status=done` is refused: close an item with `worklog close`. A
-  `waiting` item must end up with `waiting_on` and `next_check`, a
-  `parked` one with `revisit`.
+  `waiting` item must end up with `waiting_on` and `next_check`; `revisit`
+  on a parked item is optional.
 - Any other key, a bad value or an item under `_done` is an error, and
   nothing is written.
 
