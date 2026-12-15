@@ -452,6 +452,11 @@ def staged_paths(git: GitRunner, repo: Path) -> tuple[list[str], list[str]]:
     return [p for p in every if p], [p for p in present if p]
 
 
+def is_dirty(git: GitRunner, repo: Path, path: str) -> bool:
+    """``path`` has changes git has not committed (staged, unstaged or untracked)."""
+    return bool(_git_stdout(git, repo, ["status", "--porcelain", "--", path]))
+
+
 def staged_text(git: GitRunner, repo: Path, path: str) -> str:
     """The staged (index) content of ``path``."""
     return _git_stdout(git, repo, ["show", f":{path}"])

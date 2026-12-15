@@ -70,7 +70,7 @@ def test_init_creates_the_data_repo_the_guard_and_a_starter_config(fresh):
     )
     assert (data / "items").is_dir()
     assert (data / "sessions.tsv").read_text() == ""
-    assert (data / ".gitignore").read_text() == ".state/\nINDEX.md\n"
+    assert (data / ".gitignore").read_text() == ".state/\nINDEX.md\ninventory/\n"
     assert hook.read_text() == PRE_COMMIT_HOOK
     # Windows has no execute bit: a writable file reports 0o666 there.
     assert stat.S_IMODE(hook.stat().st_mode) == (0o755 if os.name == "posix" else 0o666)
@@ -113,7 +113,7 @@ def test_init_completes_an_existing_repo_and_leaves_another_pre_commit_hook_alon
         "left alone",
     ]
     assert (data / ".githooks" / "pre-commit").read_text().endswith('"$launcher" precommit\n')
-    assert (data / ".gitignore").read_text() == ".state/\nINDEX.md\n"
+    assert (data / ".gitignore").read_text() == ".state/\nINDEX.md\ninventory/\n"
 
 
 @NEEDS_GIT

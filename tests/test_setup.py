@@ -31,12 +31,12 @@ HOME = Path("/home/u")
 @pytest.mark.parametrize(
     ("current", "expected"),
     [
-        ("", ".state/\nINDEX.md\n"),
-        ("*.pyc", "*.pyc\n.state/\nINDEX.md\n"),
-        ("*.pyc\n.state/\n", "*.pyc\n.state/\nINDEX.md\n"),
-        ("INDEX.md\n", "INDEX.md\n.state/\n"),
-        (".state/\nINDEX.md\n", None),
-        ("INDEX.md\n.state/", None),
+        ("", ".state/\nINDEX.md\ninventory/\n"),
+        ("*.pyc", "*.pyc\n.state/\nINDEX.md\ninventory/\n"),
+        ("*.pyc\n.state/\ninventory/\n", "*.pyc\n.state/\ninventory/\nINDEX.md\n"),
+        ("INDEX.md\n", "INDEX.md\n.state/\ninventory/\n"),
+        (".state/\nINDEX.md\ninventory/\n", None),
+        ("inventory/\nINDEX.md\n.state/", None),
     ],
 )
 def test_gitignore_text_appends_only_the_missing_lines(current, expected):

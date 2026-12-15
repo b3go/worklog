@@ -28,6 +28,8 @@ STALE_AFTER_DAYS = 7
 STATE_HEADING = "## State & next steps"
 DECISIONS_HEADING = "## Decisions & gotchas"
 STATE_LINE_LIMIT = 40
+# A closed item folder with more files than this gets a line in the checklist.
+FOLDER_FILE_LIMIT = 20
 
 
 class Flag(StrEnum):
@@ -227,9 +229,10 @@ def decision_bullets(item: Item) -> list[str]:
     return bullets
 
 
-def close_checklist(item: Item) -> list[str]:
-    """What to do by hand before an item is forgotten: promote lasting decisions
-    and clean up the branches and worktrees named in ``repos``."""
+def close_checklist(item: Item, folder_files: int) -> list[str]:
+    """What to do by hand before an item is forgotten: promote lasting decisions,
+    clean up the branches and worktrees named in ``repos``, and thin out an
+    item folder of more than ``FOLDER_FILE_LIMIT`` files (``folder_files``)."""
     lines = [f"Close-out checklist for {item.ref}", ""]
     bullets = decision_bullets(item)
     if bullets:
@@ -244,6 +247,13 @@ def close_checklist(item: Item) -> list[str]:
     if branches:
         lines += ["", "Clean up these branches and their worktrees (worklog does not touch repos):"]
         lines += [f"  - {r}" for r in branches]
+    if folder_files > FOLDER_FILE_LIMIT:
+        lines += [
+            "",
+            f"The item folder holds {folder_files} files; all of them stay in git under "
+            f"{ITEMS_DIR}/{DONE_DIR}.",
+            "Move raw data elsewhere and keep only what a later reader needs.",
+        ]
     return lines
 
 

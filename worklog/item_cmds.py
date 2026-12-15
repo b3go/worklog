@@ -195,7 +195,9 @@ def cmd_close(env: Env, args: argparse.Namespace, out: TextIO) -> int:
     dst = env.worklog_dir / item_paths(closed)[0]
     if dst.exists() or dst.with_suffix("").exists():
         raise ItemError(f"{name} already exists under {ITEMS_DIR}/{DONE_DIR}")
-    for line in close_checklist(item):
+    folder = env.worklog_dir / item_paths(item)[1]
+    files = sum(1 for p in folder.rglob("*") if p.is_file())
+    for line in close_checklist(item, files):
         print(line, file=out)
     old = tuple(p for p in item_paths(item) if (env.worklog_dir / p).exists())
     env.write_file(src, render_item(closed))
@@ -207,8 +209,12 @@ def cmd_close(env: Env, args: argparse.Namespace, out: TextIO) -> int:
 
 
 def cmd_commit(env: Env, args: argparse.Namespace, out: TextIO) -> int:
-    """Commit one item as ``<type>(<group>/<slug>): <message>``."""
-    item = load_target(env, args.item, out)[0]
+    """Commit one item as ``<type>(<group>/<slug>): <message>``, the
+    frontmatter changes of ``--set`` included."""
+    item, items, broken = load_target(env, args.item, out)
+    if args.assignments:
+        assignments = [parse_assignment(a) for a in args.assignments]
+        write_assignments(env, item, items, broken, assignments)
     return commit_item(env, item, args.message, args.type, out)
 
 
@@ -242,21 +248,31 @@ def cmd_new(env: Env, args: argparse.Namespace, out: TextIO) -> int:
     return commit_item(env, item, "new item", "chore", out, (SESSIONS_FILE,) * linked)
 
 
-def cmd_set(env: Env, args: argparse.Namespace, out: TextIO) -> int:
-    """Change frontmatter keys, set ``updated``, write atomically, commit."""
-    assignments = [parse_assignment(a) for a in args.assignments]
-    item, items, broken = load_target(env, args.item, out)
+def write_assignments(
+    env: Env, item: Item, items: list[Item], broken: list[BrokenItem], assignments: list[Assignment]
+) -> bool:
+    """Apply ``assignments`` to the frontmatter of ``item``, set ``updated``
+    and write the file atomically; ``False`` when they change nothing."""
     if item.closed:
         raise ItemError(f"{item.ref} is closed")
     current = item.front.to_mapping()
     changed = apply_assignments(current, assignments, env.config.catalog())
     if changed == current:
-        print(f"{item.ref}: nothing to change", file=out)
-        return 0
+        return False
     path = env.worklog_dir / item_paths(item)[0]
     front = finish(changed, env.today, str(path))
     check_blockers(front, item.ref, known_refs(items, broken))
     env.write_file(path, render_item(replace(item, front=front)))
+    return True
+
+
+def cmd_set(env: Env, args: argparse.Namespace, out: TextIO) -> int:
+    """Change frontmatter keys, set ``updated``, write atomically, commit."""
+    assignments = [parse_assignment(a) for a in args.assignments]
+    item, items, broken = load_target(env, args.item, out)
+    if not write_assignments(env, item, items, broken, assignments):
+        print(f"{item.ref}: nothing to change", file=out)
+        return 0
     keys = ", ".join(dict.fromkeys(a.key for a in assignments))
     print(f"{item.ref}: set {keys}", file=out)
     if args.no_commit:

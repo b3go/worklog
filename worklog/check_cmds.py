@@ -27,15 +27,25 @@ from .digest import (
     structure_findings,
 )
 from .drift import finding_text, layout_drift
+from .edits import parse_assignment
 from .env import Env
 from .errors import GitError, WorklogError
+from .fixes import drop_message, merged_pr_drops, without_fixed
 from .frontmatter import OPEN_STATUSES
-from .item_cmds import known_refs
-from .items import BrokenItem, Item, blocker_findings, flag, unclosed_done_findings
+from .item_cmds import commit_item, known_refs, write_assignments
+from .items import (
+    BrokenItem,
+    Item,
+    blocker_findings,
+    flag,
+    item_paths,
+    unclosed_done_findings,
+)
 from .ledger import effective_oneoffs
 from .lookups import Lookup, look_up, lookup_findings, ref_findings, wanted
+from .refs import normalize
 from .sessions import link_findings
-from .system import DriftProbe, build_backup_archive, file_names, remove_files
+from .system import DriftProbe, build_backup_archive, file_names, is_dirty, remove_files
 from .trackers import client
 
 CHECK_DAYS = 14
@@ -101,11 +111,48 @@ def _tracker_findings(env: Env, items: list[Item], tolerant: bool) -> list[Findi
     return lookup_findings(items, lookup, catalog) + failures
 
 
+def _drop_merged(
+    env: Env, item: Item, items: list[Item], broken: list[BrokenItem], prs: list[str], out: TextIO
+) -> bool:
+    """Drop the merged ``prs`` from the item's ``prs:`` and commit that.
+
+    An item file with uncommitted changes is left alone: a session is
+    rewriting it, and the commit would take its half-written state along.
+    Whatever fails is one line, and the findings stay."""
+    try:
+        if is_dirty(env.git(), env.worklog_dir, item_paths(item)[0]):
+            print(f"{item.ref}: uncommitted changes; merged PRs stay in prs:", file=out)
+            return False
+        default = env.config.catalog().default
+        names = [str(normalize(pr, default)) for pr in prs]
+        write_assignments(env, item, items, broken, [parse_assignment(f"prs-={','.join(names)}")])
+        return commit_item(env, item, drop_message(names), "chore", out) == 0
+    except (WorklogError, OSError) as exc:
+        print(f"{item.ref}: merged PRs not dropped: {exc}", file=out)
+        return False
+
+
+def _fixed(
+    env: Env, items: list[Item], broken: list[BrokenItem], findings: list[Finding], out: TextIO
+) -> list[Finding]:
+    """``findings`` without the merged PRs that ``--fix`` dropped from their items."""
+    structured = structure_findings(findings, items)
+    by_ref = {i.ref: i for i in items}
+    fixed = {
+        ref
+        for ref, prs in merged_pr_drops(structured).items()
+        if _drop_merged(env, by_ref[ref], items, broken, prs, out)
+    }
+    return without_fixed(structured, fixed)
+
+
 def cmd_check(env: Env, args: argparse.Namespace, out: TextIO) -> int:
     items, broken = env.load()
     findings = _local_findings(env, items, broken, args.days)
     if not args.no_trackers:
         findings += _tracker_findings(env, items, tolerant=False)
+    if args.fix:
+        findings = _fixed(env, items, broken, findings, out)
     for finding in findings:
         print(finding.text, file=out)
     print(f"{len(findings)} findings", file=out)
@@ -120,6 +167,8 @@ def cmd_digest(env: Env, args: argparse.Namespace, out: TextIO) -> int:
     except (OSError, WorklogError) as exc:
         findings = [Finding("check failed", f"local check failed: {exc}")]
     findings += _tracker_findings(env, items, tolerant=True)
+    if args.fix:
+        findings = _fixed(env, items, broken, findings, out)
     names = [i.ref for i in items]
     env.digest_file.parent.mkdir(exist_ok=True)
     now = env.now()

@@ -19,6 +19,7 @@ from conftest import (
     write_layout,
 )
 
+from worklog.cli import build_parser
 from worklog.edits import TEMPLATE
 from worklog.errors import WorklogError
 
@@ -442,3 +443,64 @@ def test_new_and_attach_each_commit_only_their_own_paths_in_a_real_repo(git_work
     ]
     assert git_out(env, "status", "--porcelain") == ""
     assert tsv(env) == "s1\tgitops/kube\t2026-11-24\ns2\tgitops/old\t2026-11-24\n"
+
+
+def test_commit_with_set_changes_the_frontmatter_and_commits_once(env):
+    write_layout(env)
+    path = write_item(env.items_dir, "kube", updated="2026-11-01", extra="prs: [5]\n")
+    git = fake_git(env, done(), done())
+    argv = ["kube", "pr 5 merged", "--set", "prs-=5", "--set", "status=parked", "--set"]
+    header = "chore(gitops/kube): pr 5 merged"
+    assert run(env, "commit", *argv, "revisit=2027-01-01") == (0, f"{header}\n")
+    assert path.read_text().splitlines()[1:7] == [
+        "title: Kubelogin client",
+        "status: parked",
+        "group: gitops",
+        "revisit: 2027-01-01",
+        "updated: 2026-11-24",
+        "---",
+    ]
+    file = "items/gitops/kube.md"
+    assert git.calls == [
+        (env.worklog_dir, ["add", "--", file]),
+        (env.worklog_dir, ["commit", "-m", header, "--", file]),
+    ]
+
+
+def test_commit_with_a_set_that_cannot_apply_writes_and_commits_nothing(env):
+    write_layout(env)
+    path = write_item(env.items_dir, "kube")
+    forbid_git(env)
+    before = path.read_text()
+    assert run(env, "commit", "kube", "parked", "--set", "status=parked") == (
+        2,
+        f"error: {path}: a parked item needs revisit\n",
+    )
+    assert run(env, "commit", "kube", "x", "--set", "nope=1")[0] == 2
+    assert path.read_text() == before
+
+
+def test_commit_with_a_set_that_changes_nothing_still_commits_the_item(env):
+    write_layout(env)
+    path = write_item(env.items_dir, "kube", updated="2026-11-01")
+    git = fake_git(env, done(), done())
+    before = path.read_text()
+    assert run(env, "commit", "kube", "state rewritten", "--set", "status=active")[0] == 0
+    assert (path.read_text(), len(git.calls)) == (before, 2)
+
+
+def test_commit_without_set_does_not_rewrite_the_item(env):
+    write_layout(env)
+    write_item(env.items_dir, "kube")
+    fake_git(env, done(), done())
+
+    def no_write(target, text):
+        raise AssertionError(f"must not write {target}")
+
+    env.write_file = no_write
+    assert run(env, "commit", "kube", "state rewritten")[0] == 0
+
+
+def test_commit_without_set_has_an_empty_list_of_assignments():
+    args = build_parser()[0].parse_args(["commit", "kube", "state rewritten"])
+    assert args.assignments == []
